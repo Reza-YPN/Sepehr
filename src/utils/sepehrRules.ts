@@ -294,6 +294,9 @@ export function getContextualCertificateSpecs(params: {
   beneficiaryName: string;
   beneficiaryNationalId: string;
   plateSummary?: string;
+  routeOriginLabel?: string;
+  routeDestLabel?: string;
+  routeDate?: string;
 }): CertificateFormSpec[] {
   const {
     cases,
@@ -307,6 +310,9 @@ export function getContextualCertificateSpecs(params: {
     beneficiaryName,
     beneficiaryNationalId,
     plateSummary,
+    routeOriginLabel,
+    routeDestLabel,
+    routeDate,
   } = params;
 
   const codes = new Set(cases.map((c) => c.code));
@@ -432,7 +438,6 @@ export function getContextualCertificateSpecs(params: {
     codes.has('CR-07') ||
     codes.has('CR-08') ||
     codes.has('CR-29') ||
-    codes.has('SV-04') ||
     codes.has('SV-35') ||
     (codes.has('CR-28') && ['خودرو', 'موتورسیکلت', 'ساختمان، منزل یا مغازه'].includes(dmgSubject));
 
@@ -587,7 +592,7 @@ export function getContextualCertificateSpecs(params: {
 
   if (needsSceneVisit) {
     const highlights: { label: string; value: string }[] = [
-      { label: 'نوع محل', value: locationType },
+      { label: 'محل وقوع', value: locationType },
     ];
     if (fieldValues['entry_way']) {
       highlights.push({ label: 'نحوه ورود', value: String(fieldValues['entry_way']) });
@@ -824,6 +829,9 @@ export function getContextualCertificateSpecs(params: {
 
   // 11. مجوز حمل اثاثیه یا دام (SV-02, SV-03)
   if (codes.has('SV-02') || codes.has('SV-03')) {
+    const originText = routeOriginLabel || String(fieldValues['move_origin'] || fieldValues['ls_origin'] || '');
+    const destText = routeDestLabel || String(fieldValues['move_dest'] || fieldValues['ls_dest'] || '');
+    const dateText = routeDate || String(fieldValues['move_date'] || fieldValues['ls_date'] || '');
     specs.push({
       id: 'CERT-TRANSPORT-PERMIT',
       title: codes.has('SV-02') ? 'پیش‌نویس گواهی حمل اثاثیه منزل' : 'پیش‌نویس مجوز حمل احشام',
@@ -831,15 +839,9 @@ export function getContextualCertificateSpecs(params: {
       badgeText: 'صدور برگه مجوز',
       badgeTone: 'emerald',
       prefilledHighlights: [
-        ...(fieldValues['move_origin'] || fieldValues['ls_origin']
-          ? [{ label: 'مبدأ', value: String(fieldValues['move_origin'] || fieldValues['ls_origin']) }]
-          : []),
-        ...(fieldValues['move_dest'] || fieldValues['ls_dest']
-          ? [{ label: 'مقصد', value: String(fieldValues['move_dest'] || fieldValues['ls_dest']) }]
-          : []),
-        ...(fieldValues['move_date'] || fieldValues['ls_date']
-          ? [{ label: 'تاریخ حمل', value: String(fieldValues['move_date'] || fieldValues['ls_date']) }]
-          : []),
+        ...(originText ? [{ label: 'مبدأ', value: originText }] : []),
+        ...(destText ? [{ label: 'مقصد', value: destText }] : []),
+        ...(dateText ? [{ label: 'تاریخ حمل', value: toPersianDigits(dateText) }] : []),
       ],
       questions: [
         {
@@ -856,60 +858,129 @@ export function getContextualCertificateSpecs(params: {
     });
   }
 
+  // 12. گواهی تایید عکس و هویت (SV-29)
+  if (codes.has('SV-29')) {
+    specs.push({
+      id: 'CERT-PHOTO-VERIFY',
+      title: 'گواهی تایید عکس و تطبیق هویت',
+      reason: 'پس از تایید کلانتری، گواهی رسمی تایید عکس شما با مهر الکترونیکی زیر پرونده فعال می‌شود.',
+      badgeText: 'صدور گواهی رسمی',
+      badgeTone: 'emerald',
+      prefilledHighlights: [
+        {
+          label: 'متقاضی',
+          value: `${beneficiaryName} (کد ملی: ${toPersianDigits(beneficiaryNationalId)})`,
+        },
+        ...(fieldValues['photo_target_org']
+          ? [{ label: 'ارگان یا مرجع درخواست‌کننده', value: String(fieldValues['photo_target_org']) }]
+          : []),
+      ],
+      questions: [
+        {
+          key: 'photo_cert_copies',
+          label: 'تعداد نسخه یا نوع دریافت گواهی تایید عکس',
+          type: 'select',
+          defaultValue: 'دریافت نسخه الکترونیکی تاییدشده در کلانتری مجازی (سپهر)',
+          options: [
+            'دریافت نسخه الکترونیکی تاییدشده در کلانتری مجازی (سپهر)',
+            'دریافت نسخه الکترونیکی + مهر فیزیکی در کلانتری',
+          ],
+        },
+      ],
+    });
+  }
+
   return specs;
+}
+
+function getCertificateRecipientAuthority(
+  specId: string,
+  certFormValues: Record<string, any>
+): string {
+  switch (specId) {
+    case 'CERT-FORENSIC':
+      return 'ریاست محترم سازمان پزشکی قانونی';
+    case 'CERT-INSURANCE':
+      return `مدیریت محترم خسارت ${String(certFormValues['ins_company'] || 'شرکت بیمه')}`;
+    case 'CERT-HAMTA':
+      return 'سامانه همتا و اپراتورهای تلفن همراه کشور';
+    case 'CERT-CCTV':
+      return 'مسئول محترم دوربین مداربسته و مراجع ذی‌ربط';
+    case 'CERT-DAMAGE-VISIT':
+      return 'دایره تجسس کلانتری / سازمان آتش‌نشانی و کارشناس رسمی';
+    case 'CERT-BANK-FATA':
+      return 'پلیس تخصصی فتا و مدیریت محترم حراست بانک';
+    case 'CERT-BOUNCE-CHECK':
+      return 'شعبه محترم بانک صادرکننده گواهی عدم پرداخت و مرجع قضایی';
+    case 'CERT-LOST-DOC':
+      return 'دفاتر خدمات الکترونیک انتظامی (پلیس+۱۰) و مرکز تعویض پلاک';
+    case 'CERT-VEHICLE-RELEASE':
+      return 'مسئول محترم پارکینگ راهور و ستاد ترخیص خودرو';
+    case 'CERT-SOCIAL-REFERRAL':
+      return 'دایره مددکاری اجتماعی کلانتری / سازمان بهزیستی (۱۲۳)';
+    case 'CERT-TRANSPORT-PERMIT':
+      return 'ایست‌های بازرسی، یگان‌های انتظامی و گشت‌های مسیر';
+    case 'CERT-PHOTO-VERIFY':
+      return 'مرجع یا سازمان درخواست‌کننده تایید عکس';
+    default:
+      return 'مراجع ذی‌صلاح و سازمان‌های مرتبط';
+  }
 }
 
 export function buildCertificateRecords(
   specs: CertificateFormSpec[],
   certFormValues: Record<string, any>,
-  uploadedDocs: Record<string, string>
+  uploadedDocs: Record<string, string>,
+  requestedMap?: Record<string, boolean>
 ): CaseCertificateRecord[] {
-  return specs.map((spec) => {
-    const summaryLines: { label: string; value: string }[] = [...spec.prefilledHighlights];
+  return specs
+    .filter((spec) => {
+      if (requestedMap && requestedMap[spec.id] === false) return false;
+      const insMode = String(certFormValues['ins_needed'] ?? '');
+      if (spec.id === 'CERT-INSURANCE' && insMode.includes('خیر')) return false;
+      return true;
+    })
+    .map((spec) => {
+      const summaryLines: { label: string; value: string }[] = [...spec.prefilledHighlights];
 
-    for (const q of spec.questions) {
-      if (q.visibleWhen) {
-        const parentVal = String(
-          certFormValues[q.visibleWhen.key] ??
-            spec.questions.find((pq) => pq.key === q.visibleWhen?.key)?.defaultValue ??
-            ''
-        );
-        if (!q.visibleWhen.equalsAny.includes(parentVal)) continue;
+      for (const q of spec.questions) {
+        if (q.visibleWhen) {
+          const parentVal = String(
+            certFormValues[q.visibleWhen.key] ??
+              spec.questions.find((pq) => pq.key === q.visibleWhen?.key)?.defaultValue ??
+              ''
+          );
+          if (!q.visibleWhen.equalsAny.includes(parentVal)) continue;
+        }
+        const raw = certFormValues[q.key] ?? q.defaultValue ?? '';
+        if (String(raw).trim()) {
+          summaryLines.push({ label: q.label, value: toPersianDigits(String(raw).trim()) });
+        }
       }
-      const raw = certFormValues[q.key] ?? q.defaultValue ?? '';
-      if (String(raw).trim()) {
-        summaryLines.push({ label: q.label, value: toPersianDigits(String(raw).trim()) });
+
+      const attached = spec.linkedDocId ? uploadedDocs[spec.linkedDocId] : undefined;
+      if (attached) {
+        summaryLines.push({
+          label: spec.linkedDocLabel || 'فایل پیوست',
+          value: `ضمیمه شد (${attached})`,
+        });
       }
-    }
 
-    const attached = spec.linkedDocId ? uploadedDocs[spec.linkedDocId] : undefined;
-    if (attached) {
-      summaryLines.push({
-        label: spec.linkedDocLabel || 'فایل پیوست',
-        value: `ضمیمه شد (${attached})`,
-      });
-    }
+      const statusLabel =
+        spec.linkedDocRequired && !attached
+          ? 'درخواست ثبت شد · پس از تایید کلانتری و ارائه مدرک صادر می‌شود'
+          : 'درخواست گواهی ثبت شد · پس از تایید کلانتری زیر پرونده فعال می‌شود';
 
-    let statusLabel = 'تکمیل‌شده · ثبت‌شده در پرونده';
-    const insMode = String(certFormValues['ins_needed'] ?? '');
-    if (spec.id === 'CERT-INSURANCE' && insMode.includes('خیر')) {
-      statusLabel = 'عدم نیاز اعلام شده توسط کاربر';
-    } else if (spec.linkedDocRequired && !attached) {
-      statusLabel = 'تکمیل فرم انجام شد · نیازمند ارائه اصل مدرک در کلانتری';
-    } else if (
-      spec.id === 'CERT-FORENSIC' &&
-      String(certFormValues['forensic_mode'] ?? '').includes('معرفی‌نامه')
-    ) {
-      statusLabel = 'درخواست معرفی‌نامه الکترونیکی پزشکی قانونی ثبت شد';
-    }
-
-    return {
-      id: spec.id,
-      title: spec.title,
-      reason: spec.reason,
-      statusLabel,
-      summaryLines,
-      attachedFileName: attached,
-    };
-  });
+      return {
+        id: spec.id,
+        title: spec.title,
+        reason: spec.reason,
+        statusLabel,
+        summaryLines,
+        attachedFileName: attached,
+        requested: true,
+        issued: false,
+        recipientAuthority: getCertificateRecipientAuthority(spec.id, certFormValues),
+      };
+    });
 }

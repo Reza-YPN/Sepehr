@@ -3,7 +3,6 @@ import QRCode from 'qrcode';
 import {
   ArrowRight,
   CheckCircle2,
-  MapPin,
   Mic,
   Paperclip,
   PhoneCall,
@@ -22,22 +21,44 @@ import {
   RotateCcw,
   Save,
   FileText,
+  Ban,
+  ShieldAlert,
+  Clock,
+  MapPin,
+  Search,
+  Edit3,
 } from 'lucide-react';
 import {
   DYNAMIC_BLOCKS,
   ROLE_OPTIONS,
+  SERVICE_ROLE_OPTIONS,
   SEPEHR_CASES,
   getCaseByCode,
 } from '../data/sepehrCatalog';
+import { getStationById, TEHRAN_STATIONS, TehranStation } from '../data/stations';
 import {
   BlockId,
   CaseFieldDef,
+  CaseSurveyResponse,
   FilledDetailSection,
   SepehrCaseDef,
   SepehrTrackedCase,
+  SmartVehicleLookupResult,
 } from '../types/sepehr';
 import { LicensePlateInput } from './LicensePlateInput';
 import { CasePrintSheet } from './CasePrintSheet';
+import { CaseSatisfactionSurvey } from './CaseSatisfactionSurvey';
+import { StationMapSelector } from './StationMapSelector';
+import { SystemDateTimeBadge } from './SystemDateTimeBadge';
+import { getSystemDatePersian } from '../utils/dateTime';
+import {
+  buildInitialTimeline,
+  getOfficialReferralDestination,
+  lookupHamtaByImei,
+  lookupSakhaByPostalCode,
+  SakhaRegisteredAddress,
+  USER_SAKHA_ADDRESSES,
+} from '../utils/smartSystems';
 import {
   clearWizardDraft,
   loadWizardDraft,
@@ -74,15 +95,14 @@ interface SepehrWizardProps {
   onExit: () => void;
   onGoToCases: () => void;
   onCaseSubmitted: (trackedCase: SepehrTrackedCase) => void;
+  onApprovePreliminary?: (id: string) => void;
+  onWithdrawCase?: (id: string, reason: string) => void;
+  onSubmitCaseSurvey?: (
+    caseId: string,
+    survey: CaseSurveyResponse,
+    target?: 'final' | 'in_progress'
+  ) => void;
 }
-
-const SCHEMATIC_ZONES = [
-  { id: 'z1', label: 'محدوده مرکز (ولیعصر - انقلاب)', station: 'کلانتری ۱۰۷ فلسطین', x: 52, y: 48 },
-  { id: 'z2', label: 'محدوده شمال (تجریش - ونک)', station: 'کلانتری ۱۰۳ گاندی', x: 48, y: 20 },
-  { id: 'z3', label: 'محدوده شرق (تهرانپارس - رسالت)', station: 'کلانتری ۱۲۶ تهرانپارس', x: 78, y: 42 },
-  { id: 'z4', label: 'محدوده غرب (صادقیه - ستارخان)', station: 'کلانتری ۱۱۸ ستارخان', x: 22, y: 44 },
-  { id: 'z5', label: 'محدوده جنوب (راه آهن - نازی‌آباد)', station: 'کلانتری ۱۱۳ بازار', x: 50, y: 78 },
-];
 
 const QUICK_CROSS_CODES = ['CR-19', 'CR-04', 'CR-28', 'CR-21', 'CR-13', 'CR-05'];
 
@@ -93,6 +113,9 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
   onExit,
   onGoToCases,
   onCaseSubmitted,
+  onApprovePreliminary,
+  onWithdrawCase,
+  onSubmitCaseSurvey,
 }) => {
   const initialDraft: SepehrWizardDraft | null = useMemo(() => {
     const d = loadWizardDraft();
@@ -139,12 +162,16 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
     initialDraft?.isUrgentOngoing || false
   );
 
-  // Step 2: Where, When, How
-  const [selectedZone, setSelectedZone] = useState(
-    () =>
-      SCHEMATIC_ZONES.find((z) => z.id === initialDraft?.selectedZoneId) || SCHEMATIC_ZONES[0]
+  // Step 2: Location / Origin-Destination / When / How
+  const [selectedZone, setSelectedZone] = useState<TehranStation>(
+    () => getStationById(initialDraft?.selectedZoneId)
   );
   const [addressDetail, setAddressDetail] = useState(initialDraft?.addressDetail || '');
+  const [destZone, setDestZone] = useState<TehranStation>(
+    () => getStationById(initialDraft?.destZoneId || TEHRAN_STATIONS[2].id)
+  );
+  const [destAddress, setDestAddress] = useState(initialDraft?.destAddress || '');
+  const [routeDate, setRouteDate] = useState(initialDraft?.routeDate || '');
   const [locationType, setLocationType] = useState(
     initialDraft?.locationType || getDefaultLocationType(initialCase)
   );
@@ -195,14 +222,34 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
   const [certFormValues, setCertFormValues] = useState<Record<string, any>>(
     initialDraft?.certFormValues || {}
   );
+  const [certRequestedMap, setCertRequestedMap] = useState<Record<string, boolean>>({});
 
-  // Step 5: Confirmation, Role, Pre-filled Auth info
+  // Step 5: Confirmation, Role, Pre-filled Auth info & Sakha/Manual Residence Address
   const [citizenAddress, setCitizenAddress] = useState(
-    initialDraft?.citizenAddress || 'تهران، خیابان مطهری، پلاک ۴۲، واحد ۶'
+    initialDraft?.citizenAddress || USER_SAKHA_ADDRESSES[0].fullAddress
   );
   const [citizenPostal, setCitizenPostal] = useState(
-    initialDraft?.citizenPostal || '۱۵۸۷۶۳۴۲۱۱'
+    initialDraft?.citizenPostal || toPersianDigits(USER_SAKHA_ADDRESSES[0].postalCode)
   );
+  const [addressSourceMode, setAddressSourceMode] = useState<'sakha' | 'manual'>(() => {
+    if (initialDraft?.citizenPostal) {
+      const cleanDraft = toEnglishDigits(initialDraft.citizenPostal).replace(/\D/g, '');
+      const matched = USER_SAKHA_ADDRESSES.find((a) => a.postalCode === cleanDraft);
+      return matched ? 'sakha' : 'manual';
+    }
+    return 'sakha';
+  });
+  const [selectedSakhaId, setSelectedSakhaId] = useState<string>(() => {
+    if (initialDraft?.citizenPostal) {
+      const cleanDraft = toEnglishDigits(initialDraft.citizenPostal).replace(/\D/g, '');
+      const matched = USER_SAKHA_ADDRESSES.find((a) => a.postalCode === cleanDraft);
+      if (matched) return matched.id;
+    }
+    return USER_SAKHA_ADDRESSES[0].id;
+  });
+  const [sakhaPostalInput, setSakhaPostalInput] = useState('');
+  const [customSakhaResult, setCustomSakhaResult] = useState<SakhaRegisteredAddress | null>(null);
+  const [sakhaError, setSakhaError] = useState('');
   const [roleId, setRoleId] = useState(
     initialDraft?.roleId || (initialForOther ? 'reporter' : 'victim')
   );
@@ -211,9 +258,12 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
     initialDraft?.notifyChannel || 'app'
   );
   const [pledged, setPledged] = useState(initialDraft?.pledged || false);
+  const [vehicleSmartInfo, setVehicleSmartInfo] = useState<SmartVehicleLookupResult | null>(null);
   const [submittedRecord, setSubmittedRecord] = useState<SepehrTrackedCase | null>(null);
   const [receiptQrUrl, setReceiptQrUrl] = useState<string>('');
   const [showPrintModal, setShowPrintModal] = useState(false);
+  const [showReceiptWithdraw, setShowReceiptWithdraw] = useState(false);
+  const [receiptWithdrawReason, setReceiptWithdrawReason] = useState('');
 
   const allCasesSelected = useMemo(
     () => [activeCase, ...relatedCases],
@@ -224,6 +274,21 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
     () => allCasesSelected.some((c) => c.kind === 'crime'),
     [allCasesSelected]
   );
+
+  const svcCfg = activeCase.serviceConfig;
+  const isPureService = activeCase.kind === 'service' && !hasAnyCrime;
+  const isRouteService = svcCfg?.flowMode === 'service_route';
+  const allowCrossCutting =
+    activeCase.kind === 'crime' || Boolean(svcCfg?.allowCrossCutting);
+  const showUrgencyCheck =
+    activeCase.kind === 'crime' || Boolean(svcCfg?.showUrgencyCheck);
+  const showLocationType =
+    activeCase.kind === 'crime' || Boolean(svcCfg?.showLocationType);
+  const showTimeRange =
+    hasAnyCrime || Boolean(svcCfg?.showTimeRange);
+  const showSuspectSection = hasAnyCrime;
+  const showWitnessCctv = hasAnyCrime || Boolean(svcCfg?.showWitnessCctv);
+  const roleOptionsToUse = isPureService ? SERVICE_ROLE_OPTIONS : ROLE_OPTIONS;
 
   // Merge optional dynamic blocks across primary + cross-cutting cases
   const mergedOptionalBlocks = useMemo(() => {
@@ -303,6 +368,26 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
     }
   }, [fieldValues, cctvChoice, cctvPlace]);
 
+  // Auto-populate Central Insurance certificate values whenever Rahvar/Sanhab lookup finishes
+  useEffect(() => {
+    if (!vehicleSmartInfo) return;
+    setCertFormValues((prev) => {
+      if (vehicleSmartInfo.insurance.hasInsurance) {
+        return {
+          ...prev,
+          ins_needed: 'بله، صدور گواهی برای بیمه همراه پرونده ثبت شود',
+          ins_company: vehicleSmartInfo.insurance.companyName || 'بیمه ایران',
+          ins_policy_no: vehicleSmartInfo.insurance.policyNumber || '',
+        };
+      }
+      return {
+        ...prev,
+        ins_needed: 'خیر، بیمه بدنه/سرقت ندارم و نیازی نیست',
+        ins_policy_no: '',
+      };
+    });
+  }, [vehicleSmartInfo]);
+
   // Merge documents contextually across cases, Step 3 answers, and CCTV
   const contextualDocuments = useMemo(
     () =>
@@ -330,6 +415,20 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
     return '';
   }, [plateValues]);
 
+  const routeOriginLabel = useMemo(() => {
+    if (!isRouteService) return undefined;
+    return addressDetail.trim()
+      ? `${selectedZone.station} — ${addressDetail.trim()}`
+      : selectedZone.station;
+  }, [isRouteService, selectedZone.station, addressDetail]);
+
+  const routeDestLabel = useMemo(() => {
+    if (!isRouteService) return undefined;
+    return destAddress.trim()
+      ? `${destZone.station} — ${destAddress.trim()}`
+      : destZone.station;
+  }, [isRouteService, destZone.station, destAddress]);
+
   const certificateSpecs = useMemo(
     () =>
       getContextualCertificateSpecs({
@@ -348,6 +447,9 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
           ? otherPerson.nationalId.trim() || '---'
           : '0081234567',
         plateSummary: firstPlateSummary,
+        routeOriginLabel,
+        routeDestLabel,
+        routeDate: isRouteService ? routeDate.trim() : undefined,
       }),
     [
       allCasesSelected,
@@ -362,12 +464,16 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
       otherPerson.fullName,
       otherPerson.nationalId,
       firstPlateSummary,
+      routeOriginLabel,
+      routeDestLabel,
+      isRouteService,
+      routeDate,
     ]
   );
 
   const selectedRole = useMemo(
-    () => ROLE_OPTIONS.find((r) => r.id === roleId) || ROLE_OPTIONS[0],
-    [roleId]
+    () => roleOptionsToUse.find((r) => r.id === roleId) || roleOptionsToUse[0],
+    [roleId, roleOptionsToUse]
   );
 
   useEffect(() => {
@@ -387,6 +493,9 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
       isUrgentOngoing,
       selectedZoneId: selectedZone.id,
       addressDetail,
+      destZoneId: destZone.id,
+      destAddress,
+      routeDate,
       locationType,
       locationTypeOther,
       timeStart,
@@ -426,6 +535,9 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
     isUrgentOngoing,
     selectedZone,
     addressDetail,
+    destZone,
+    destAddress,
+    routeDate,
     locationType,
     locationTypeOther,
     timeStart,
@@ -463,8 +575,11 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
     setOtherVerified(false);
     setStep(1);
     setIsUrgentOngoing(false);
-    setSelectedZone(SCHEMATIC_ZONES[0]);
+    setSelectedZone(TEHRAN_STATIONS[0]);
     setAddressDetail('');
+    setDestZone(TEHRAN_STATIONS[2]);
+    setDestAddress('');
+    setRouteDate('');
     setLocationType(getDefaultLocationType(initialCase));
     setLocationTypeOther('');
     setTimeStart('');
@@ -497,6 +612,10 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
       .catch(() => {});
   }, [submittedRecord]);
 
+  // [API_INTEGRATION_POINT: SABT_AHVAL_VERIFY_PERSON + SHAHKAR]
+  // استعلام اصالت کد ملی و تاریخ تولد فرد دیگر از ثبت احوال + تطبیق شماره همراه از شاهکار.
+  // در نسخه عملیاتی: await verifyOtherPersonIdentityApi(otherPerson) -> POST /api/v1/sabt-ahval/verify-person
+  // مرجع: src/services/apiIntegrations.ts
   const handleVerifyOtherPerson = () => {
     const nidCheck = validateIranNationalId(otherPerson.nationalId);
     if (!otherPerson.fullName.trim()) {
@@ -604,34 +723,67 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
   const buildFilledDetailsSnapshot = (): FilledDetailSection[] => {
     const sections: FilledDetailSection[] = [];
 
-    // Location & Time section
-    const locItems: { label: string; value: string }[] = [
-      { label: 'محدوده و کلانتری', value: `${selectedZone.label} (${selectedZone.station})` },
-      {
-        label: 'نوع محل وقوع',
-        value:
-          locationType === 'سایر' && locationTypeOther.trim()
-            ? `سایر (${locationTypeOther.trim()})`
-            : locationType,
-      },
-    ];
-    if (isUrgentOngoing) {
-      locItems.push({ label: 'وضعیت فوریت', value: 'در حال وقوع / اعلام وضعیت فوری' });
-    }
-    if (addressDetail.trim()) locItems.push({ label: 'نشانی دقیق', value: addressDetail.trim() });
-    if (hasAnyCrime && (timeStart || timeEnd)) {
+    // Location & Time section (tailored for route services, general services, or crime incidents)
+    const locItems: { label: string; value: string }[] = [];
+    if (isRouteService) {
       locItems.push({
-        label: 'بازه زمانی وقوع',
-        value: `از ${timeStart || 'نامشخص'} تا ${timeEnd || 'نامشخص'}`,
+        label: 'کلانتری و محدوده مبدأ',
+        value: `${selectedZone.station} (${selectedZone.directionLabel} تهران)`,
+      });
+      if (addressDetail.trim()) {
+        locItems.push({ label: 'نشانی مبدأ', value: addressDetail.trim() });
+      }
+      locItems.push({
+        label: 'کلانتری و محدوده مقصد',
+        value: `${destZone.station} (${destZone.directionLabel} تهران)`,
+      });
+      if (destAddress.trim()) {
+        locItems.push({ label: 'نشانی مقصد', value: destAddress.trim() });
+      }
+      if (routeDate.trim()) {
+        locItems.push({ label: 'تاریخ و ساعت جابه‌جایی', value: toPersianDigits(routeDate.trim()) });
+      }
+      sections.push({ section: 'مبدأ، مقصد و زمان جابه‌جایی', items: locItems });
+    } else {
+      locItems.push({
+        label: 'کلانتری محدوده',
+        value: `${selectedZone.station} (${selectedZone.label})`,
+      });
+      if (showLocationType) {
+        locItems.push({
+          label: 'محل وقوع',
+          value:
+            locationType === 'سایر' && locationTypeOther.trim()
+              ? `سایر (${locationTypeOther.trim()})`
+              : locationType,
+        });
+      }
+      if (isUrgentOngoing && showUrgencyCheck) {
+        locItems.push({ label: 'وضعیت فوریت', value: 'در حال وقوع / اعلام وضعیت فوری' });
+      }
+      if (addressDetail.trim()) {
+        locItems.push({
+          label: svcCfg?.addressLabel || 'نشانی دقیق',
+          value: addressDetail.trim(),
+        });
+      }
+      if (showTimeRange && (timeStart || timeEnd)) {
+        locItems.push({
+          label: 'بازه زمانی',
+          value: `از ${timeStart || 'نامشخص'} تا ${timeEnd || 'نامشخص'}`,
+        });
+      }
+      if (methodChoice) {
+        locItems.push({
+          label: 'شیوه وقوع',
+          value: methodOther ? `${methodChoice} (${methodOther})` : methodChoice,
+        });
+      }
+      sections.push({
+        section: isPureService ? 'کلانتری و موقعیت درخواست' : 'زمان و مکان وقوع',
+        items: locItems,
       });
     }
-    if (methodChoice) {
-      locItems.push({
-        label: 'شیوه وقوع',
-        value: methodOther ? `${methodChoice} (${methodOther})` : methodChoice,
-      });
-    }
-    sections.push({ section: 'زمان و مکان وقوع', items: locItems });
 
     // Fields per selected case (primary + any additional simultaneous cases)
     for (const c of allCasesSelected) {
@@ -678,9 +830,14 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
 
     // Story, Suspect, Documents, Submitter & Notification
     const extraItems: { label: string; value: string }[] = [];
-    if (storyText.trim()) extraItems.push({ label: 'شرح ماوقع', value: storyText.trim() });
+    if (storyText.trim()) {
+      extraItems.push({
+        label: isPureService ? 'توضیحات تکمیلی' : 'شرح ماوقع',
+        value: storyText.trim(),
+      });
+    }
     if (voiceRecorded) extraItems.push({ label: 'فایل صوتی', value: 'ضمیمه شده است' });
-    if (hasAnyCrime) {
+    if (showSuspectSection) {
       const suspectExtra = [
         knownSuspect.nationalId ? `کد ملی: ${toPersianDigits(knownSuspect.nationalId)}` : '',
         knownSuspect.mobile ? `تلفن: ${toPersianDigits(knownSuspect.mobile)}` : '',
@@ -698,6 +855,8 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
             ? `مظنون: ${knownSuspect.name || 'ثبت‌شده'}${suspectExtra ? ` (${suspectExtra})` : ''}`
             : `ناشناس${unknownSuspectDesc ? ` — ${unknownSuspectDesc}` : ''}`,
       });
+    }
+    if (showWitnessCctv) {
       if (witnessInfo.trim()) extraItems.push({ label: 'شاهد', value: witnessInfo.trim() });
       extraItems.push({
         label: 'دوربین مداربسته در مسیر',
@@ -720,9 +879,13 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
       });
     }
     if (citizenAddress.trim()) {
+      const addrSourceText =
+        addressSourceMode === 'sakha' ? 'استعلام سامانه سخا' : 'ورود دستی';
       extraItems.push({
         label: 'نشانی محل سکونت',
-        value: `${citizenAddress.trim()} (کد پستی: ${toPersianDigits(citizenPostal)})`,
+        value: `${citizenAddress.trim()} (کد پستی: ${toPersianDigits(
+          citizenPostal || '---'
+        )} · ${addrSourceText})`,
       });
     }
     extraItems.push({
@@ -731,11 +894,34 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
     });
 
     if (extraItems.length > 0) {
-      sections.push({ section: 'شرح ماجرا، افراد و مدارک', items: extraItems });
+      sections.push({
+        section: isPureService ? 'توضیحات تکمیلی و مدارک' : 'شرح ماجرا، افراد و مدارک',
+        items: extraItems,
+      });
+    }
+
+    if (vehicleSmartInfo) {
+      sections.push({
+        section: 'استعلام هوشمند راهور و بیمه مرکزی',
+        items: [
+          { label: 'پلاک وسیله نقلیه', value: vehicleSmartInfo.plateText },
+          {
+            label: 'مشخصات خودرو/موتور',
+            value: `${vehicleSmartInfo.brandModel} (${vehicleSmartInfo.color} · ${vehicleSmartInfo.year})`,
+          },
+          { label: 'شماره شاسی و موتور', value: `${vehicleSmartInfo.vin} / ${vehicleSmartInfo.engineNo}` },
+          { label: 'وضعیت بیمه‌نامه', value: vehicleSmartInfo.insurance.alertMessage },
+        ],
+      });
     }
 
     // Linked certificates & referrals summary section
-    const certRecords = buildCertificateRecords(certificateSpecs, certFormValues, uploadedDocs);
+    const certRecords = buildCertificateRecords(
+      certificateSpecs,
+      certFormValues,
+      uploadedDocs,
+      certRequestedMap
+    );
     if (certRecords.length > 0) {
       sections.push({
         section: 'گواهی‌ها، معرفی‌نامه‌ها و فرم‌های مرتبط پرونده',
@@ -753,10 +939,19 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
     return sections;
   };
 
+  // [API_INTEGRATION_POINT: SEPEHR_CASE_CREATE]
+  // ارسال نهایی پرونده جدید به سرور مرکزی کلانتری مجازی (سپهر) و دریافت کد رهگیری رسمی:
+  // POST /api/v1/sepehr/cases (مرجع: src/services/apiIntegrations.ts)
   const handleSubmit = () => {
     const randomSeq = Math.floor(100000 + Math.random() * 899999);
     const codeStr = `SPR-۱۴۰۵-${toPersianDigits(randomSeq)}`;
-    const certRecords = buildCertificateRecords(certificateSpecs, certFormValues, uploadedDocs);
+    const certRecords = buildCertificateRecords(
+      certificateSpecs,
+      certFormValues,
+      uploadedDocs,
+      certRequestedMap
+    );
+    const targetReferralUnit = getOfficialReferralDestination(activeCase, certRecords);
 
     const beneficiaryInfo = forOther
       ? {
@@ -784,21 +979,33 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
       relatedCaseTitles: relatedCases.map((c) => c.shortTitle),
       title: activeCase.shortTitle,
       station: selectedZone.station,
+      currentUnit: selectedZone.station,
+      targetReferralUnit,
       status: 'active',
+      preliminaryStatus: 'pending_station',
       stageLabel:
         certRecords.length > 0
-          ? `ثبت در سپهر (${toPersianDigits(certRecords.length)} گواهی/معرفی‌نامه مرتبط) · ارجاع به کلانتری`
-          : 'ثبت اولیه در سپهر · ارجاع‌شده به کلانتری',
-      createdAt: '۱۴۰۵/۰۸/۲۵',
+          ? `ثبت اولیه در کلانتری مجازی (سپهر) (${toPersianDigits(certRecords.length)} گواهی درخواستی) · در انتظار تایید کلانتری`
+          : 'ثبت اولیه در کلانتری مجازی (سپهر) · در انتظار تایید اولیه کلانتری',
+      createdAt: getSystemDatePersian(),
+      createdAtTimestamp: Date.now(),
       source: 'app',
       note: storyText.trim() || activeCase.plainSummary,
       beneficiary: beneficiaryInfo,
       submitter: {
         fullName: 'محمدرضا یزدان پناه نامقی',
         mobile: '۰۹۹۳۴۸۳۰۳۱۷',
+        fatherName: 'حسین',
       },
+      vehicleSmartInfo: vehicleSmartInfo || undefined,
       filledDetails: buildFilledDetailsSnapshot(),
       certificates: certRecords,
+      timeline: buildInitialTimeline({
+        station: selectedZone.station,
+        targetUnit: targetReferralUnit,
+        caseTitle: activeCase.shortTitle,
+        preliminaryStatus: 'pending_station',
+      }),
     };
 
     clearWizardDraft();
@@ -830,6 +1037,8 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
             value={plateValues[stateKey] || {}}
             onChange={(next) => setPlateValues((prev) => ({ ...prev, [stateKey]: next }))}
             showRahvarPreview={Boolean(activeCase.autoRahvarLookup)}
+            forOther={forOther}
+            onSmartLookup={(res) => setVehicleSmartInfo(res)}
           />
         </div>
       );
@@ -1121,29 +1330,127 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
             <span>{extraNote || 'قالب واردشده صحیح است.'}</span>
           </p>
         )}
+        {validationOk && field.type === 'imei' && (() => {
+          const hamtaInfo = lookupHamtaByImei(String(val));
+          return (
+            <div className="rounded-xl border border-blue-200 bg-blue-50/80 p-2.5 text-[11px] text-blue-950">
+              <div className="font-bold text-blue-900">{hamtaInfo.statusLabel}</div>
+              <div className="mt-0.5 text-blue-800">{hamtaInfo.brandHint}</div>
+              <div className="mt-0.5 text-[10px] text-blue-700">{hamtaInfo.registryState}</div>
+            </div>
+          );
+        })()}
       </div>
     );
   };
 
-  // Submission Receipt View with QR Code + Download / Print + Cases Shortcut
+  // Submission Receipt View with Preliminary Status, Faraja Letterhead Form, QR Code & Withdraw Option
   if (submittedRecord) {
+    const isPending = submittedRecord.preliminaryStatus === 'pending_station';
+    const isWithdrawn = submittedRecord.status === 'withdrawn';
     return (
       <div className="flex min-h-screen w-full items-center justify-center bg-[#F5F7FA] p-5">
         <div className="w-full max-w-xl rounded-3xl border border-slate-200 bg-white p-6 text-center shadow-sm">
-          <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-emerald-100 text-emerald-600">
-            <FileCheck2 className="h-8 w-8" />
+          <div className="mb-4 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={onExit}
+                title="صفحه اول کلانتری مجازی (سپهر)"
+                className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm transition hover:border-blue-300 hover:shadow active:scale-95"
+              >
+                <img
+                  src="/assets/aistudio/y3cHMuJ4YPXMk2jMQECW0zWdYOk-Ad9dh4QBRNurgC4npoElQQ_37e0b884.jpg"
+                  alt="صفحه اول سپهر"
+                  className="h-full w-full object-cover"
+                />
+              </button>
+              <button
+                type="button"
+                onClick={onExit}
+                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 transition hover:bg-slate-50"
+              >
+                <ArrowRight className="h-4 w-4" />
+                <span>بازگشت</span>
+              </button>
+            </div>
+            <SystemDateTimeBadge variant="lightBar" compact />
+          </div>
+          <div
+            className={`mx-auto flex h-16 w-16 items-center justify-center rounded-full ${
+              isWithdrawn
+                ? 'bg-rose-100 text-rose-600'
+                : isPending
+                ? 'bg-amber-100 text-amber-700'
+                : 'bg-emerald-100 text-emerald-600'
+            }`}
+          >
+            {isWithdrawn ? <Ban className="h-8 w-8" /> : <FileCheck2 className="h-8 w-8" />}
           </div>
           <h2 className="mt-4 text-lg font-extrabold text-slate-900">
-            اطلاعات شما در سپهر ثبت شد
+            {isWithdrawn
+              ? 'انصراف از پرونده ثبت شد'
+              : isPending
+              ? 'تایید اولیه ثبت شد · در انتظار تایید کلانتری'
+              : 'پرونده با تایید کلانتری ثبت نهایی شد'}
           </h2>
           <p className="mt-1.5 text-xs leading-relaxed text-slate-600">
             پرونده «{submittedRecord.title}»
             {submittedRecord.relatedCaseTitles && submittedRecord.relatedCaseTitles.length > 0
               ? ` به همراه ${submittedRecord.relatedCaseTitles.join(' و ')}`
               : ''}{' '}
-            به <strong className="font-bold text-slate-900">{selectedZone.station}</strong> ارجاع
+            به <strong className="font-bold text-slate-900">{selectedZone.station}</strong> ارسال
             شد.
           </p>
+
+          {/* Case Process Tracker with Waiting Status */}
+          <div className="mt-4 rounded-2xl border border-slate-200 bg-slate-50 p-3.5 text-right">
+            <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 text-[10px] font-bold">
+              <span className="text-[11px] font-extrabold text-slate-800">روند پرونده</span>
+              <span
+                className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[10px] font-extrabold ${
+                  isWithdrawn
+                    ? 'border-rose-200 bg-rose-50 text-rose-800'
+                    : isPending
+                    ? 'border-amber-200 bg-amber-50 text-amber-800'
+                    : 'border-blue-200 bg-blue-50 text-blue-800'
+                }`}
+              >
+                <Clock className="h-3 w-3 shrink-0" />
+                <span>
+                  {isWithdrawn
+                    ? 'متوقف‌شده · انصراف متقاضی'
+                    : isPending
+                    ? 'در انتظار: تایید افسر نگهبان کلانتری'
+                    : `در انتظار: ارجاع و اقدام در ${submittedRecord.targetReferralUnit || 'مرجع تخصصی'}`}
+                </span>
+              </span>
+            </div>
+            <div className="grid grid-cols-4 gap-1.5 text-center text-[10px] font-bold">
+              <div className="rounded-lg bg-emerald-600 py-1.5 text-white">۱. ثبت اولیه</div>
+              <div
+                className={`rounded-lg py-1.5 ${
+                  isWithdrawn
+                    ? 'bg-rose-600 text-white'
+                    : isPending
+                    ? 'bg-amber-500 text-white ring-2 ring-amber-200'
+                    : 'bg-emerald-600 text-white'
+                }`}
+              >
+                {isWithdrawn ? '۲. انصراف' : '۲. تایید کلانتری'}
+              </div>
+              <div
+                className={`rounded-lg py-1.5 ${
+                  !isPending && !isWithdrawn
+                    ? 'bg-blue-600 text-white ring-2 ring-blue-200'
+                    : 'bg-slate-200 text-slate-500'
+                }`}
+              >
+                ۳. ارجاع یگان
+              </div>
+              <div className="rounded-lg bg-slate-200 py-1.5 text-slate-500">۴. نتیجه نهایی</div>
+            </div>
+          </div>
 
           {submittedRecord.beneficiary && !submittedRecord.beneficiary.isSelf && (
             <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
@@ -1160,14 +1467,14 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
           )}
 
           {/* Tracking Code + Scannable QR Code */}
-          <div className="mt-5 flex flex-col items-center justify-between gap-4 rounded-2xl border border-blue-100 bg-blue-50/80 p-4 sm:flex-row sm:text-right">
+          <div className="mt-4 flex flex-col items-center justify-between gap-4 rounded-2xl border border-blue-100 bg-blue-50/80 p-4 sm:flex-row sm:text-right">
             <div>
               <div className="text-[11px] font-medium text-blue-700">کد رهگیری پرونده:</div>
               <div className="tabular-nums mt-1 text-xl font-extrabold tracking-wider text-blue-900">
                 {submittedRecord.trackingCode}
               </div>
               <p className="mt-1 text-[11px] text-blue-800">
-                با چاپ یا دانلود این برگه و اسکن QR کد در کلانتری، پرونده سریعاً بازخوانی می‌شود.
+                نامه رسمی با سربرگ فراجا (از {selectedZone.station} به {submittedRecord.targetReferralUnit || 'مرجع تخصصی'}) آماده چاپ و دانلود است.
               </p>
             </div>
             {receiptQrUrl && (
@@ -1185,29 +1492,36 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
           {submittedRecord.certificates && submittedRecord.certificates.length > 0 && (
             <div className="mt-4 rounded-2xl border border-emerald-200 bg-emerald-50/70 p-3.5 text-right">
               <div className="text-xs font-extrabold text-emerald-900">
-                گواهی‌ها و معرفی‌نامه‌های ضمیمه‌شده به این پرونده:
+                {isPending
+                  ? 'گواهی‌های درخواستی (بلافاصله پس از تایید کلانتری زیر پرونده شما فعال می‌شوند):'
+                  : 'گواهی‌های تایید و صادرشده (هم‌اکنون زیر پرونده در بخش «پرونده‌های من» آماده دریافت هستند):'}
               </div>
               <div className="mt-2 flex flex-wrap gap-1.5">
                 {submittedRecord.certificates.map((cert) => (
                   <span
                     key={cert.id}
-                    className="rounded-lg border border-emerald-200 bg-white px-2.5 py-1 text-[11px] font-bold text-emerald-800"
+                    className={`rounded-lg border px-2.5 py-1 text-[11px] font-bold ${
+                      isPending
+                        ? 'border-amber-200 bg-amber-50 text-amber-900'
+                        : 'border-emerald-300 bg-white text-emerald-800'
+                    }`}
                   >
-                    {cert.title}
+                    {cert.title} {isPending ? '· منتظر تایید کلانتری' : '· صادر شد'}
                   </span>
                 ))}
               </div>
             </div>
           )}
 
+          {/* Action Row: Official Letter + My Cases + Station Approval */}
           <div className="mt-5 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
             <button
               type="button"
               onClick={() => setShowPrintModal(true)}
               className="flex h-12 items-center justify-center gap-2 rounded-xl border border-blue-600 bg-blue-50 text-xs font-bold text-blue-800 transition hover:bg-blue-100"
             >
-              <QrCode className="h-4 w-4" />
-              <span>دانلود / پرینت با QR کد</span>
+              <FileText className="h-4 w-4" />
+              <span>نامه رسمی و خلاصه پرونده</span>
             </button>
 
             <button
@@ -1216,16 +1530,127 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
               className="flex h-12 items-center justify-center gap-2 rounded-xl bg-slate-900 text-xs font-bold text-white transition hover:bg-slate-800"
             >
               <FolderOpen className="h-4 w-4" />
-              <span>مشاهده در پرونده‌های جاری</span>
+              <span>مشاهده در پرونده‌های من</span>
             </button>
           </div>
+
+          {!isWithdrawn && isPending && onApprovePreliminary && (
+            <button
+              type="button"
+              onClick={() => {
+                onApprovePreliminary(submittedRecord.id);
+                setSubmittedRecord((prev) =>
+                  prev
+                    ? {
+                        ...prev,
+                        preliminaryStatus: 'approved',
+                        stageLabel: `تایید کلانتری انجام شد · ثبت نهایی و ارجاع به ${prev.targetReferralUnit || 'مرجع تخصصی'}`,
+                        certificates: prev.certificates?.map((c) => ({
+                          ...c,
+                          issued: true,
+                          issuedAt: getSystemDatePersian(),
+                          statusLabel: 'صادر و تایید شد توسط کلانتری',
+                        })),
+                      }
+                    : prev
+                );
+              }}
+              className="mt-2.5 flex h-11 w-full items-center justify-center gap-2 rounded-xl border border-emerald-300 bg-emerald-50 text-xs font-bold text-emerald-800 transition hover:bg-emerald-100"
+            >
+              <ShieldCheck className="h-4 w-4" />
+              <span>ثبت تایید کلانتری (نهایی‌سازی و صدور گواهی‌ها)</span>
+            </button>
+          )}
+
+          {!isWithdrawn && onWithdrawCase && (
+            <div className="mt-2.5">
+              {!showReceiptWithdraw ? (
+                <button
+                  type="button"
+                  onClick={() => setShowReceiptWithdraw(true)}
+                  className="text-xs font-bold text-rose-600 hover:text-rose-800"
+                >
+                  انصراف از این پرونده
+                </button>
+              ) : (
+                <div className="space-y-2 rounded-xl border border-rose-200 bg-rose-50 p-3 text-right text-xs">
+                  <div className="font-bold text-rose-900">تایید انصراف از پرونده</div>
+                  <input
+                    type="text"
+                    value={receiptWithdrawReason}
+                    onChange={(e) => setReceiptWithdrawReason(e.target.value)}
+                    placeholder="علت انصراف (اختیاری)..."
+                    className="h-9 w-full rounded-lg border border-rose-200 bg-white px-2.5 text-xs"
+                  />
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onWithdrawCase(submittedRecord.id, receiptWithdrawReason.trim());
+                        setSubmittedRecord((prev) =>
+                          prev
+                            ? {
+                                ...prev,
+                                status: 'withdrawn',
+                                preliminaryStatus: 'withdrawn',
+                                stageLabel: 'انصراف ثبت‌شده توسط شهروند',
+                              }
+                            : prev
+                        );
+                        setShowReceiptWithdraw(false);
+                      }}
+                      className="rounded-lg bg-rose-600 px-3 py-1.5 text-[11px] font-bold text-white"
+                    >
+                      ثبت انصراف قطعی
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowReceiptWithdraw(false)}
+                      className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-[11px] font-bold text-slate-700"
+                    >
+                      بستن
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {onSubmitCaseSurvey && (
+            <div className="mt-4 text-right">
+              <CaseSatisfactionSurvey
+                variant={isWithdrawn ? 'withdrawn' : 'active_progress'}
+                activeStageKind={isPending ? 'pending_station' : 'in_progress'}
+                caseTitle={submittedRecord.title}
+                station={submittedRecord.station}
+                trackingCode={submittedRecord.trackingCode}
+                subjectName={submittedRecord.currentUnit || submittedRecord.station}
+                existingSurvey={
+                  isWithdrawn ? submittedRecord.survey : submittedRecord.inProgressSurvey
+                }
+                compact
+                dismissible
+                onSubmit={(survey) => {
+                  const target = isWithdrawn ? 'final' : 'in_progress';
+                  onSubmitCaseSurvey(submittedRecord.id, survey, target);
+                  setSubmittedRecord((prev) =>
+                    prev
+                      ? target === 'final'
+                        ? { ...prev, survey }
+                        : { ...prev, inProgressSurvey: survey }
+                      : prev
+                  );
+                }}
+              />
+            </div>
+          )}
 
           <button
             type="button"
             onClick={onExit}
             className="mt-3 flex h-11 w-full items-center justify-center rounded-xl bg-[#1D5BF0] text-xs font-bold text-white transition hover:bg-[#174CD0]"
           >
-            بازگشت به صفحه سپهر
+            بازگشت به کلانتری مجازی (سپهر)
           </button>
         </div>
 
@@ -1242,29 +1667,65 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
   const postalCheck = validatePostalCode(citizenPostal);
   const otherNidCheck = validateIranNationalId(otherPerson.nationalId);
 
-  const stepLabels = [
-    '۱. موضوع و فرد',
-    '۲. کجا و چگونه',
-    '۳. مشخصات',
-    '۴. شرح و مدارک',
-    '۵. تایید نهایی',
-  ];
+  const stepLabels = isRouteService
+    ? [
+        '۱. درخواست و متقاضی',
+        '۲. مبدأ و مقصد',
+        '۳. مشخصات خودرو و بار',
+        '۴. توضیحات و مدارک',
+        '۵. تایید نهایی',
+      ]
+    : isPureService
+    ? [
+        '۱. موضوع و متقاضی',
+        '۲. نشانی و حوزه',
+        '۳. مشخصات درخواست',
+        '۴. توضیحات و مدارک',
+        '۵. تایید نهایی',
+      ]
+    : [
+        '۱. موضوع و فرد',
+        '۲. کجا و چگونه',
+        '۳. مشخصات',
+        '۴. شرح و مدارک',
+        '۵. تایید نهایی',
+      ];
 
   return (
     <div className="flex min-h-screen w-full flex-col bg-[#F5F7FA]">
       {/* Sticky Header + 5-Step Progress */}
-      <header className="sticky top-0 z-20 border-b border-slate-200 bg-white px-4 pt-3 pb-3 sm:px-8">
+      <header className="sticky top-0 z-20 border-b border-slate-200 bg-white px-3 pt-2.5 pb-2.5 sm:px-8 sm:pt-3 sm:pb-3">
         <div className="mx-auto max-w-3xl">
           <div className="flex items-center justify-between gap-2">
-            <button
-              type="button"
-              onClick={onExit}
-              className="flex min-h-[38px] items-center gap-1 rounded-lg px-2 py-1 text-xs font-semibold text-slate-600 hover:bg-slate-100"
-            >
-              <ArrowRight className="h-4 w-4" />
-              <span>بستن</span>
-            </button>
-            <div className="min-w-0 text-center">
+            <div className="flex shrink-0 items-center gap-1.5">
+              <button
+                type="button"
+                onClick={onExit}
+                title="صفحه اول کلانتری مجازی (سپهر)"
+                className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm transition hover:border-blue-300 hover:shadow active:scale-95"
+              >
+                <img
+                  src="/assets/aistudio/y3cHMuJ4YPXMk2jMQECW0zWdYOk-Ad9dh4QBRNurgC4npoElQQ_37e0b884.jpg"
+                  alt="صفحه اول سپهر"
+                  className="h-full w-full object-cover"
+                />
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (step > 1) {
+                    setStep((s) => (s - 1) as 1 | 2 | 3 | 4 | 5);
+                  } else {
+                    onExit();
+                  }
+                }}
+                className="flex min-h-[38px] items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 px-2 py-1 text-xs font-bold text-slate-700 hover:bg-slate-100 sm:px-2.5"
+              >
+                <ArrowRight className="h-4 w-4" />
+                <span>بازگشت</span>
+              </button>
+            </div>
+            <div className="min-w-0 flex-1 text-center">
               <div className="truncate text-xs font-extrabold text-slate-900 sm:text-sm">
                 {activeCase.shortTitle}
                 {relatedCases.length > 0 && ` (+ ${toPersianDigits(relatedCases.length)} موضوع دیگر)`}
@@ -1272,17 +1733,17 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
               <div className="flex items-center justify-center gap-2 text-[10px] text-slate-500">
                 <span>گام {toPersianDigits(step)} از ۵ · {activeCase.code}</span>
                 {lastSavedTime && (
-                  <span className="inline-flex items-center gap-1 text-emerald-700">
+                  <span className="hidden items-center gap-1 text-emerald-700 sm:inline-flex">
                     <Save className="h-3 w-3" />
                     <span>ذخیره خودکار ({lastSavedTime})</span>
                   </span>
                 )}
               </div>
             </div>
-            <span className="w-12" />
+            <SystemDateTimeBadge variant="lightBar" compact className="hidden sm:inline-flex" />
           </div>
 
-          <div className="mt-2.5 grid grid-cols-5 gap-1.5">
+          <div className="mt-2.5 grid grid-cols-5 gap-1 sm:gap-1.5">
             {stepLabels.map((lbl, idx) => {
               const sNum = (idx + 1) as 1 | 2 | 3 | 4 | 5;
               const active = sNum === step;
@@ -1292,7 +1753,7 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
                   key={lbl}
                   type="button"
                   onClick={() => setStep(sNum)}
-                  className={`rounded-lg py-1.5 text-[10px] font-bold transition sm:text-xs ${
+                  className={`rounded-lg px-1 py-1.5 text-[9.5px] leading-tight font-bold transition sm:px-2 sm:text-xs ${
                     active
                       ? 'bg-blue-600 text-white'
                       : done
@@ -1330,7 +1791,7 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
             {/* Primary Case Summary */}
             <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
               <h2 className="text-sm font-extrabold text-slate-900">
-                گام ۱: تایید موضوع گزارش
+                {isPureService ? 'گام ۱: تایید موضوع خدمت و متقاضی' : 'گام ۱: تایید موضوع گزارش'}
               </h2>
               <div className="mt-3 rounded-xl border border-blue-200 bg-blue-50/70 p-3.5">
                 <div className="text-sm font-bold text-blue-950">
@@ -1429,313 +1890,366 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
               </div>
             )}
 
-            {/* ADDITIONAL SIMULTANEOUS INCIDENTS */}
-            <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm space-y-3">
-              <div className="flex items-start gap-2">
-                <Layers className="mt-0.5 h-4.5 w-4.5 shrink-0 text-blue-600" />
-                <div>
-                  <h3 className="text-xs font-extrabold text-slate-900">
-                    آیا در همین اتفاق، موضوع دیگری هم رخ داده است؟
-                  </h3>
-                  <p className="mt-0.5 text-[11px] leading-relaxed text-slate-500">
-                    اگر هم‌زمان اتفاق دیگری هم افتاده (مثلاً آسیب بدنی یا تخریب اموال همراه با سرقت)، می‌توانید به شکل خلاصه آن را هم به همین پرونده اضافه کنید.
-                  </p>
-                </div>
-              </div>
-
-              {/* Quick Cross-Incident Chips */}
-              <div className="flex flex-wrap gap-1.5">
-                {QUICK_CROSS_CODES.filter((code) => code !== activeCase.code).map((code) => {
-                  const def = getCaseByCode(code);
-                  if (!def) return null;
-                  const added = relatedCases.some((r) => r.code === code);
-                  return (
-                    <button
-                      key={code}
-                      type="button"
-                      onClick={() => handleToggleRelatedCase(def)}
-                      className={`flex min-h-[36px] items-center gap-1 rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
-                        added
-                          ? 'border-blue-600 bg-blue-600 text-white'
-                          : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
-                      }`}
-                    >
-                      <Plus className={`h-3.5 w-3.5 ${added ? 'rotate-45' : ''} transition-transform`} />
-                      <span>{def.shortTitle}</span>
-                    </button>
-                  );
-                })}
-              </div>
-
-              {/* Full Case Picker for any other cross-cutting combination */}
-              <div className="flex items-center gap-2">
-                <select
-                  value={crossPickerCode}
-                  onChange={(e) => setCrossPickerCode(e.target.value)}
-                  className="h-10 flex-1 rounded-xl border border-slate-300 bg-white px-3 text-xs text-slate-900"
-                >
-                  <option value="">افزودن مورد همزمان از میان همه موضوعات...</option>
-                  {SEPEHR_CASES.filter(
-                    (c) =>
-                      c.code !== activeCase.code &&
-                      !relatedCases.some((r) => r.code === c.code)
-                  ).map((c) => (
-                    <option key={c.code} value={c.code}>
-                      {c.shortTitle} ({c.code})
-                    </option>
-                  ))}
-                </select>
-                <button
-                  type="button"
-                  disabled={!crossPickerCode}
-                  onClick={() => {
-                    const found = getCaseByCode(crossPickerCode);
-                    if (found) {
-                      handleToggleRelatedCase(found);
-                      setCrossPickerCode('');
-                    }
-                  }}
-                  className="h-10 rounded-xl bg-slate-900 px-3.5 text-xs font-bold text-white disabled:bg-slate-200 disabled:text-slate-400"
-                >
-                  افزودن
-                </button>
-              </div>
-
-              {relatedCases.length > 0 && (
-                <div className="space-y-1.5 rounded-xl bg-blue-50/70 p-3">
-                  <div className="text-[11px] font-bold text-blue-900">
-                    موارد همزمان انتخاب‌شده (در ادامه فرم سوالاتشان می‌آید):
-                  </div>
-                  {relatedCases.map((rc) => (
-                    <div
-                      key={rc.code}
-                      className="flex items-center justify-between rounded-lg bg-white px-3 py-2 text-xs text-slate-800 shadow-2xs"
-                    >
-                      <span className="font-bold">
-                        + {rc.shortTitle} ({rc.code})
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => handleToggleRelatedCase(rc)}
-                        className="text-rose-600 hover:text-rose-800"
-                        aria-label={`حذف ${rc.shortTitle}`}
-                      >
-                        <X className="h-4 w-4" />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            {/* Ongoing 110 urgency check */}
-            <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-              <label className="text-xs font-bold text-slate-800">
-                آیا این اتفاق همین الان در حال رخ دادن است یا کسی در خطر فوری قرار دارد؟
-              </label>
-              <div className="mt-2.5 grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() => setIsUrgentOngoing(true)}
-                  className={`min-h-[44px] rounded-xl border text-xs font-bold transition ${
-                    isUrgentOngoing
-                      ? 'border-rose-600 bg-rose-50 text-rose-700'
-                      : 'border-slate-200 bg-white text-slate-700'
-                  }`}
-                >
-                  بله، همین الان است
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setIsUrgentOngoing(false)}
-                  className={`min-h-[44px] rounded-xl border text-xs font-bold transition ${
-                    !isUrgentOngoing
-                      ? 'border-blue-600 bg-blue-50 text-blue-700'
-                      : 'border-slate-200 bg-white text-slate-700'
-                  }`}
-                >
-                  خیر، قبلاً اتفاق افتاده
-                </button>
-              </div>
-
-              {isUrgentOngoing && (
-                <div className="mt-3 flex items-start gap-2.5 rounded-xl border border-rose-300 bg-rose-50 p-3 text-xs text-rose-950">
-                  <PhoneCall className="mt-0.5 h-5 w-5 shrink-0 text-rose-600" />
-                  <div className="space-y-1 leading-relaxed">
-                    <div className="font-extrabold">لطفاً همین الان با ۱۱۰ تماس بگیرید</div>
-                    <p>
-                      برای اتفاقاتی که هم‌اکنون در جریان است (مثل سرقت در حال انجام، درگیری یا خطر
-                      جانی)، اعزام فوری گشت از طریق سامانه ۱۱۰ هوشمند انجام می‌شود.
+            {/* ADDITIONAL SIMULTANEOUS INCIDENTS (Complaints only — never shown for administrative services) */}
+            {allowCrossCutting && (
+              <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm space-y-3">
+                <div className="flex items-start gap-2">
+                  <Layers className="mt-0.5 h-4.5 w-4.5 shrink-0 text-blue-600" />
+                  <div>
+                    <h3 className="text-xs font-extrabold text-slate-900">
+                      آیا در همین اتفاق، موضوع دیگری هم رخ داده است؟
+                    </h3>
+                    <p className="mt-0.5 text-[11px] leading-relaxed text-slate-500">
+                      اگر هم‌زمان اتفاق دیگری هم افتاده (مثلاً آسیب بدنی یا تخریب اموال همراه با سرقت)، می‌توانید به شکل خلاصه آن را هم به همین پرونده اضافه کنید.
                     </p>
                   </div>
                 </div>
-              )}
-            </div>
+
+                {/* Quick Cross-Incident Chips */}
+                <div className="flex flex-wrap gap-1.5">
+                  {QUICK_CROSS_CODES.filter((code) => code !== activeCase.code).map((code) => {
+                    const def = getCaseByCode(code);
+                    if (!def) return null;
+                    const added = relatedCases.some((r) => r.code === code);
+                    return (
+                      <button
+                        key={code}
+                        type="button"
+                        onClick={() => handleToggleRelatedCase(def)}
+                        className={`flex min-h-[36px] items-center gap-1 rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
+                          added
+                            ? 'border-blue-600 bg-blue-600 text-white'
+                            : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
+                        }`}
+                      >
+                        <Plus className={`h-3.5 w-3.5 ${added ? 'rotate-45' : ''} transition-transform`} />
+                        <span>{def.shortTitle}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Full Case Picker for any other cross-cutting combination */}
+                <div className="flex items-center gap-2">
+                  <select
+                    value={crossPickerCode}
+                    onChange={(e) => setCrossPickerCode(e.target.value)}
+                    className="h-10 flex-1 rounded-xl border border-slate-300 bg-white px-3 text-xs text-slate-900"
+                  >
+                    <option value="">افزودن مورد همزمان از میان همه موضوعات...</option>
+                    {SEPEHR_CASES.filter(
+                      (c) =>
+                        c.kind === 'crime' &&
+                        c.code !== activeCase.code &&
+                        !relatedCases.some((r) => r.code === c.code)
+                    ).map((c) => (
+                      <option key={c.code} value={c.code}>
+                        {c.shortTitle} ({c.code})
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    disabled={!crossPickerCode}
+                    onClick={() => {
+                      const found = getCaseByCode(crossPickerCode);
+                      if (found) {
+                        handleToggleRelatedCase(found);
+                        setCrossPickerCode('');
+                      }
+                    }}
+                    className="h-10 rounded-xl bg-slate-900 px-3.5 text-xs font-bold text-white disabled:bg-slate-200 disabled:text-slate-400"
+                  >
+                    افزودن
+                  </button>
+                </div>
+
+                {relatedCases.length > 0 && (
+                  <div className="space-y-1.5 rounded-xl bg-blue-50/70 p-3">
+                    <div className="text-[11px] font-bold text-blue-900">
+                      موارد همزمان انتخاب‌شده (در ادامه فرم سوالاتشان می‌آید):
+                    </div>
+                    {relatedCases.map((rc) => (
+                      <div
+                        key={rc.code}
+                        className="flex items-center justify-between rounded-lg bg-white px-3 py-2 text-xs text-slate-800 shadow-2xs"
+                      >
+                        <span className="font-bold">
+                          + {rc.shortTitle} ({rc.code})
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => handleToggleRelatedCase(rc)}
+                          className="text-rose-600 hover:text-rose-800"
+                          aria-label={`حذف ${rc.shortTitle}`}
+                        >
+                          <X className="h-4 w-4" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Ongoing 110 urgency check (only for crimes or emergency services like SV-25 / SV-37 / SV-21 / SV-07) */}
+            {showUrgencyCheck && (
+              <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+                <label className="text-xs font-bold text-slate-800">
+                  آیا این اتفاق همین الان در حال رخ دادن است یا کسی در خطر فوری قرار دارد؟
+                </label>
+                <div className="mt-2.5 grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setIsUrgentOngoing(true)}
+                    className={`min-h-[44px] rounded-xl border text-xs font-bold transition ${
+                      isUrgentOngoing
+                        ? 'border-rose-600 bg-rose-50 text-rose-700'
+                        : 'border-slate-200 bg-white text-slate-700'
+                    }`}
+                  >
+                    بله، همین الان است
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setIsUrgentOngoing(false)}
+                    className={`min-h-[44px] rounded-xl border text-xs font-bold transition ${
+                      !isUrgentOngoing
+                        ? 'border-blue-600 bg-blue-50 text-blue-700'
+                        : 'border-slate-200 bg-white text-slate-700'
+                    }`}
+                  >
+                    خیر، قبلاً اتفاق افتاده
+                  </button>
+                </div>
+
+                {isUrgentOngoing && (
+                  <div className="mt-3 flex items-start gap-2.5 rounded-xl border border-rose-300 bg-rose-50 p-3 text-xs text-rose-950">
+                    <PhoneCall className="mt-0.5 h-5 w-5 shrink-0 text-rose-600" />
+                    <div className="space-y-1 leading-relaxed">
+                      <div className="font-extrabold">لطفاً همین الان با ۱۱۰ تماس بگیرید</div>
+                      <p>
+                        {activeCase.urgent110Note ||
+                          'برای اتفاقاتی که هم‌اکنون در جریان است (مثل سرقت در حال انجام، درگیری یا خطر جانی)، اعزام فوری گشت از طریق سامانه ۱۱۰ هوشمند انجام می‌شود.'}
+                      </p>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         )}
 
         {/* ======================== STEP 2 ======================== */}
         {step === 2 && (
           <div className="space-y-4">
-            <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-              <div className="flex items-center justify-between">
-                <h2 className="text-sm font-extrabold text-slate-900">
-                  گام ۲: کجا و چگونه اتفاق افتاد؟
-                </h2>
-                <span className="text-[10px] font-semibold text-rose-600">اجباری</span>
-              </div>
-              <p className="mt-1 text-xs text-slate-500">
-                روی محدوده نقشه بزنید تا کلانتری مربوطه به طور خودکار انتخاب شود:
-              </p>
+            {isRouteService ? (
+              <>
+                <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm space-y-4">
+                  <div>
+                    <div className="flex items-center justify-between">
+                      <h2 className="text-sm font-extrabold text-slate-900">
+                        {svcCfg?.step2Title || 'گام ۲: مبدأ، مقصد و زمان جابه‌جایی'}
+                      </h2>
+                      <span className="text-[10px] font-semibold text-rose-600">اجباری</span>
+                    </div>
+                    <p className="mt-1 text-xs text-slate-500">
+                      {svcCfg?.step2Subtitle ||
+                        'نشانی و محدوده جغرافیایی مبدأ و مقصد را وارد کنید تا کلانتری‌های حوزه استحفاظی به‌صورت خودکار توسط سامانه تعیین شوند:'}
+                    </p>
+                  </div>
 
-              <div className="relative mt-3 h-48 w-full overflow-hidden rounded-2xl border border-slate-200 bg-[#EAF0FA]">
-                <svg className="h-full w-full opacity-40" aria-hidden="true">
-                  <path
-                    d="M0 55 H800 M0 110 H800 M120 0 V240 M280 0 V240 M460 0 V240"
-                    stroke="#94A3B8"
-                    strokeWidth="2"
+                  {/* Origin Address + Geographic Area -> Auto Jurisdiction Station */}
+                  <div className="space-y-3 rounded-2xl border border-emerald-200 bg-emerald-50/40 p-3.5">
+                    <div className="text-xs font-extrabold text-emerald-950">
+                      ۱. {svcCfg?.originTitle || 'نشانی و موقعیت مبدأ'}
+                    </div>
+                    <StationMapSelector
+                      compactPreview
+                      selectedStation={selectedZone}
+                      onSelect={setSelectedZone}
+                      addressValue={addressDetail}
+                      onAddressChange={setAddressDetail}
+                      addressLabel={svcCfg?.originAddressLabel || 'نشانی دقیق مبدأ'}
+                      addressPlaceholder="مثلاً تهرانپارس، خیابان باقری، کوچه ۱۶۶، پلاک ۱۲، واحد ۴"
+                      addressRequired
+                      assignedUnitLabel="کلانتری حوزه استحفاظی مبدأ (تعیین خودکار سامانه)"
+                    />
+                  </div>
+
+                  {/* Destination Address + Geographic Area -> Auto Jurisdiction Station */}
+                  <div className="space-y-3 rounded-2xl border border-blue-200 bg-blue-50/40 p-3.5">
+                    <div className="text-xs font-extrabold text-blue-950">
+                      ۲. {svcCfg?.destTitle || 'نشانی و موقعیت مقصد'}
+                    </div>
+                    <StationMapSelector
+                      compactPreview
+                      selectedStation={destZone}
+                      onSelect={setDestZone}
+                      addressValue={destAddress}
+                      onAddressChange={setDestAddress}
+                      addressLabel={svcCfg?.destAddressLabel || 'نشانی دقیق مقصد'}
+                      addressPlaceholder="مثلاً ونک، خیابان شریفی، پلاک ۲۸، طبقه دوم"
+                      addressRequired
+                      assignedUnitLabel="کلانتری حوزه استحفاظی مقصد (تعیین خودکار سامانه)"
+                    />
+                  </div>
+
+                  {/* Route Date / Time */}
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <label className="text-xs font-bold text-slate-800">
+                        {svcCfg?.routeDateLabel || 'تاریخ و ساعت جابه‌جایی'}
+                      </label>
+                      <span className="text-[10px] font-semibold text-rose-600">اجباری</span>
+                    </div>
+                    <input
+                      type="text"
+                      value={toPersianDigits(routeDate)}
+                      onChange={(e) => setRouteDate(e.target.value)}
+                      placeholder={
+                        svcCfg?.routeDatePlaceholder || 'مثلاً ۱۴۰۵/۰۹/۰۲ — ساعت ۰۹:۰۰ صبح'
+                      }
+                      className="tabular-nums h-11 w-full rounded-xl border border-slate-300 bg-white px-3 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
+                    />
+                  </div>
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm space-y-3">
+                  <div>
+                    <div className="flex items-center justify-between">
+                      <h2 className="text-sm font-extrabold text-slate-900">
+                        {(svcCfg?.step2Title || 'گام ۲: نشانی، موقعیت و تعیین خودکار حوزه استحفاظی').replace(
+                          /کلانتری محدوده/g,
+                          'محدوده جغرافیایی و نشانی'
+                        )}
+                      </h2>
+                      <span className="text-[10px] font-semibold text-rose-600">اجباری</span>
+                    </div>
+                    <p className="mt-1 text-xs text-slate-500">
+                      ابتدا نشانی دقیق و محدوده جغرافیایی (شمال، جنوب، شرق، غرب یا مرکز) را مشخص کنید تا کلانتری حوزه استحفاظی به‌صورت خودکار توسط سامانه تعیین شود:
+                    </p>
+                  </div>
+
+                  <StationMapSelector
+                    selectedStation={selectedZone}
+                    onSelect={setSelectedZone}
+                    addressValue={addressDetail}
+                    onAddressChange={setAddressDetail}
+                    addressLabel={
+                      svcCfg?.addressLabel ||
+                      'نشانی دقیق محل و لوکیشن (خیابان، کوچه، پلاک یا نشانه نزدیک)'
+                    }
+                    addressPlaceholder={
+                      svcCfg?.addressPlaceholder ||
+                      'مثلاً تهرانپارس، خیابان باقری، نبش کوچه نسترن، روبروی بانک ملی'
+                    }
+                    addressRequired={svcCfg?.addressRequired !== false}
                   />
-                  <path d="M40 170 L560 20" stroke="#CBD5E1" strokeWidth="6" />
-                </svg>
+                </div>
 
-                {SCHEMATIC_ZONES.map((zone) => {
-                  const active = zone.id === selectedZone.id;
-                  return (
-                    <button
-                      key={zone.id}
-                      type="button"
-                      onClick={() => setSelectedZone(zone)}
-                      style={{ left: `${zone.x}%`, top: `${zone.y}%` }}
-                      className={`absolute -translate-x-1/2 -translate-y-1/2 rounded-full p-2 transition ${
-                        active
-                          ? 'z-10 scale-110 bg-blue-600 text-white shadow-lg ring-4 ring-blue-300/60'
-                          : 'bg-white text-slate-700 shadow hover:bg-blue-50'
-                      }`}
-                      title={zone.label}
+                {showLocationType && (
+                  <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm space-y-2">
+                    <div className="flex items-center justify-between">
+                      <label className="text-xs font-bold text-slate-800">محل وقوع</label>
+                      <span className="text-[10px] font-semibold text-rose-600">اجباری</span>
+                    </div>
+                    <select
+                      value={locationType}
+                      onChange={(e) => setLocationType(e.target.value)}
+                      className="h-11 w-full rounded-xl border border-slate-300 bg-white px-3 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
                     >
-                      <MapPin className="h-4 w-4" />
-                    </button>
-                  );
-                })}
-              </div>
-
-              <div className="mt-2.5 flex items-center justify-between rounded-xl bg-blue-50 px-3 py-2 text-xs">
-                <span className="text-blue-900">
-                  محدوده: <strong>{selectedZone.label}</strong>
-                </span>
-                <span className="font-bold text-blue-700">{selectedZone.station}</span>
-              </div>
-
-              <div className="mt-3 space-y-1.5">
-                <label className="text-xs font-bold text-slate-800">
-                  نشانی دقیق محل (خیابان، کوچه، پلاک یا نشانه نزدیک)
-                </label>
-                <input
-                  type="text"
-                  value={addressDetail}
-                  onChange={(e) => setAddressDetail(e.target.value)}
-                  placeholder="مثلاً نبش کوچه نسترن، روبروی بانک ملی"
-                  className="h-11 w-full rounded-xl border border-slate-300 bg-white px-3 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
-                />
-              </div>
-            </div>
-
-            <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm space-y-2">
-              <div className="flex items-center justify-between">
-                <label className="text-xs font-bold text-slate-800">نوع محل وقوع چیست؟</label>
-                <span className="text-[10px] font-semibold text-rose-600">اجباری</span>
-              </div>
-              <select
-                value={locationType}
-                onChange={(e) => setLocationType(e.target.value)}
-                className="h-11 w-full rounded-xl border border-slate-300 bg-white px-3 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
-              >
-                {availableLocationTypes.map((loc) => (
-                  <option key={loc} value={loc}>
-                    {loc}
-                  </option>
-                ))}
-              </select>
-              {locationType === 'سایر' && (
-                <input
-                  type="text"
-                  value={locationTypeOther}
-                  onChange={(e) => setLocationTypeOther(e.target.value)}
-                  placeholder="نوع محل را کوتاه بنویسید..."
-                  className="h-10 w-full rounded-xl border border-slate-300 bg-white px-3 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
-                />
-              )}
-              {(locationType === 'پارکینگ یا حیاط منزل' ||
-                locationType === 'پارکینگ عمومی یا مجتمع تجاری') && (
-                <p className="rounded-xl bg-blue-50/80 px-3 py-2 text-[11px] text-blue-800">
-                  بر اساس انتخاب «{locationType}»، گزینه‌های نامرتبط با فضای باز (مانند جرثقیل) در ادامه پنهان شده و سوالات مرتبط با پارکینگ نمایش داده می‌شود.
-                </p>
-              )}
-            </div>
-
-            {hasAnyCrime && (
-              <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-                <div className="flex items-center justify-between">
-                  <label className="text-xs font-bold text-slate-800">
-                    زمان تقریبی اتفاق (از آخرین باری که مطمئن بودید تا زمان متوجه شدن)
-                  </label>
-                  <span className="text-[10px] font-semibold text-rose-600">اجباری</span>
-                </div>
-                <div className="mt-2.5 grid grid-cols-2 gap-2.5">
-                  <div>
-                    <span className="text-[11px] text-slate-500">از ساعت / تاریخ</span>
-                    <input
-                      type="text"
-                      value={timeStart}
-                      onChange={(e) => setTimeStart(e.target.value)}
-                      placeholder="مثلاً دیروز ساعت ۲۱:۰۰"
-                      className="mt-1 h-10 w-full rounded-xl border border-slate-300 px-3 text-xs focus:border-blue-600 focus:outline-none"
-                    />
+                      {availableLocationTypes.map((loc) => (
+                        <option key={loc} value={loc}>
+                          {loc}
+                        </option>
+                      ))}
+                    </select>
+                    {locationType === 'سایر' && (
+                      <input
+                        type="text"
+                        value={locationTypeOther}
+                        onChange={(e) => setLocationTypeOther(e.target.value)}
+                        placeholder="محل وقوع را کوتاه بنویسید..."
+                        className="h-10 w-full rounded-xl border border-slate-300 bg-white px-3 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
+                      />
+                    )}
+                    {(locationType === 'پارکینگ یا حیاط منزل' ||
+                      locationType === 'پارکینگ عمومی یا مجتمع تجاری') && (
+                      <p className="rounded-xl bg-blue-50/80 px-3 py-2 text-[11px] text-blue-800">
+                        بر اساس انتخاب «{locationType}»، گزینه‌های نامرتبط با فضای باز (مانند جرثقیل) در ادامه پنهان شده و سوالات مرتبط با پارکینگ نمایش داده می‌شود.
+                      </p>
+                    )}
                   </div>
-                  <div>
-                    <span className="text-[11px] text-slate-500">تا ساعت / تاریخ</span>
-                    <input
-                      type="text"
-                      value={timeEnd}
-                      onChange={(e) => setTimeEnd(e.target.value)}
-                      placeholder="مثلاً امروز ساعت ۰۷:۳۰"
-                      className="mt-1 h-10 w-full rounded-xl border border-slate-300 px-3 text-xs focus:border-blue-600 focus:outline-none"
-                    />
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {activeCase.methodField && (
-              <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-                <div className="flex items-center justify-between gap-2">
-                  <label className="text-xs font-bold text-slate-800">
-                    {activeCase.methodField.label}
-                  </label>
-                  <span className="text-[10px] font-semibold text-rose-600">اجباری</span>
-                </div>
-                <select
-                  value={methodChoice}
-                  onChange={(e) => handleMethodSelect(e.target.value)}
-                  className="mt-2 h-11 w-full rounded-xl border border-slate-300 bg-white px-3 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
-                >
-                  <option value="">انتخاب کنید...</option>
-                  {methodFilteredOptions.map((opt) => (
-                    <option key={opt} value={opt}>
-                      {opt}
-                    </option>
-                  ))}
-                </select>
-                {activeCase.methodField.allowOtherText && methodChoice.includes('سایر') && (
-                  <input
-                    type="text"
-                    value={methodOther}
-                    onChange={(e) => setMethodOther(e.target.value)}
-                    placeholder="توضیح دهید چطور انجام شده..."
-                    className="mt-2 h-10 w-full rounded-xl border border-slate-300 px-3 text-xs focus:border-blue-600 focus:outline-none"
-                  />
                 )}
-              </div>
+
+                {showTimeRange && (
+                  <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+                    <div className="flex items-center justify-between">
+                      <label className="text-xs font-bold text-slate-800">
+                        زمان تقریبی اتفاق (از آخرین باری که مطمئن بودید تا زمان متوجه شدن)
+                      </label>
+                      <span className="text-[10px] font-semibold text-rose-600">اجباری</span>
+                    </div>
+                    <div className="mt-2.5 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                      <div>
+                        <span className="text-[11px] text-slate-500">از ساعت / تاریخ</span>
+                        <input
+                          type="text"
+                          value={timeStart}
+                          onChange={(e) => setTimeStart(e.target.value)}
+                          placeholder="مثلاً دیروز ساعت ۲۱:۰۰"
+                          className="mt-1 h-10 w-full rounded-xl border border-slate-300 px-3 text-xs focus:border-blue-600 focus:outline-none"
+                        />
+                      </div>
+                      <div>
+                        <span className="text-[11px] text-slate-500">تا ساعت / تاریخ</span>
+                        <input
+                          type="text"
+                          value={timeEnd}
+                          onChange={(e) => setTimeEnd(e.target.value)}
+                          placeholder="مثلاً امروز ساعت ۰۷:۳۰"
+                          className="mt-1 h-10 w-full rounded-xl border border-slate-300 px-3 text-xs focus:border-blue-600 focus:outline-none"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {activeCase.methodField && (
+                  <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="text-xs font-bold text-slate-800">
+                        {activeCase.methodField.label}
+                      </label>
+                      <span className="text-[10px] font-semibold text-rose-600">اجباری</span>
+                    </div>
+                    <select
+                      value={methodChoice}
+                      onChange={(e) => handleMethodSelect(e.target.value)}
+                      className="mt-2 h-11 w-full rounded-xl border border-slate-300 bg-white px-3 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
+                    >
+                      <option value="">انتخاب کنید...</option>
+                      {methodFilteredOptions.map((opt) => (
+                        <option key={opt} value={opt}>
+                          {opt}
+                        </option>
+                      ))}
+                    </select>
+                    {activeCase.methodField.allowOtherText && methodChoice.includes('سایر') && (
+                      <input
+                        type="text"
+                        value={methodOther}
+                        onChange={(e) => setMethodOther(e.target.value)}
+                        placeholder="توضیح دهید چطور انجام شده..."
+                        className="mt-2 h-10 w-full rounded-xl border border-slate-300 px-3 text-xs focus:border-blue-600 focus:outline-none"
+                      />
+                    )}
+                  </div>
+                )}
+              </>
             )}
           </div>
         )}
@@ -1873,15 +2387,27 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
             <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
               <div className="flex items-center justify-between">
                 <h2 className="text-sm font-extrabold text-slate-900">
-                  گام ۴: شرح ماجرا و مدارک
+                  {svcCfg?.storyLabel ||
+                    (isPureService ? 'گام ۴: توضیحات تکمیلی و مدارک' : 'گام ۴: شرح ماجرا و مدارک')}
                 </h2>
-                <span className="text-[10px] font-semibold text-rose-600">اجباری</span>
+                <span
+                  className={`text-[10px] font-semibold ${
+                    svcCfg?.storyOptional ? 'text-slate-400' : 'text-rose-600'
+                  }`}
+                >
+                  {svcCfg?.storyOptional ? 'اختیاری' : 'اجباری'}
+                </span>
               </div>
               <textarea
                 rows={4}
                 value={storyText}
                 onChange={(e) => setStoryText(e.target.value)}
-                placeholder="به زبان ساده و به ترتیب توضیح دهید چه اتفاقی افتاد..."
+                placeholder={
+                  svcCfg?.storyPlaceholder ||
+                  (isPureService
+                    ? 'اگر توضیح تکمیلی یا نکته مفیدی برای کلانتری دارید بنویسید...'
+                    : 'به زبان ساده و به ترتیب توضیح دهید چه اتفاقی افتاد...')
+                }
                 className="w-full rounded-xl border border-slate-300 bg-white p-3 text-xs leading-relaxed text-slate-900 focus:border-blue-600 focus:outline-none"
               />
               <button
@@ -1902,130 +2428,146 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
               </button>
             </div>
 
-            {hasAnyCrime && (
+            {(showSuspectSection || showWitnessCctv) && (
               <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-                <label className="text-xs font-bold text-slate-800">
-                  آیا فردی که این کار را کرده می‌شناسید؟
-                </label>
-                <div className="grid grid-cols-3 gap-1.5">
-                  {[
-                    { id: 'known', label: 'می‌شناسم' },
-                    { id: 'suspected', label: 'به کسی شک دارم' },
-                    { id: 'unknown', label: 'ناشناس است' },
-                  ].map((opt) => (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() => setSuspectStatus(opt.id as 'known' | 'suspected' | 'unknown')}
-                      className={`min-h-[40px] rounded-xl border text-xs font-bold transition ${
-                        suspectStatus === opt.id
-                          ? 'border-blue-600 bg-blue-50 text-blue-700'
-                          : 'border-slate-200 bg-white text-slate-700'
-                      }`}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
-                </div>
-
-                {suspectStatus === 'unknown' ? (
-                  <textarea
-                    rows={2}
-                    value={unknownSuspectDesc}
-                    onChange={(e) => setUnknownSuspectDesc(e.target.value)}
-                    placeholder="اگر فرد را دیدید، ظاهرش را بنویسید (سن تقریبی، قد، لباس، موتور یا خودرو...)"
-                    className="w-full rounded-xl border border-slate-300 p-3 text-xs focus:border-blue-600 focus:outline-none"
-                  />
-                ) : (
-                  <div className="space-y-2 rounded-xl bg-slate-50 p-3">
-                    <input
-                      type="text"
-                      value={knownSuspect.name}
-                      onChange={(e) => setKnownSuspect({ ...knownSuspect, name: e.target.value })}
-                      placeholder="نام و نام خانوادگی فرد"
-                      className="h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-xs"
-                    />
-                    <div className="grid grid-cols-2 gap-2">
-                      <input
-                        type="text"
-                        inputMode="numeric"
-                        value={knownSuspect.nationalId}
-                        onChange={(e) =>
-                          setKnownSuspect({ ...knownSuspect, nationalId: e.target.value })
-                        }
-                        placeholder="کد ملی (اگر می‌دانید)"
-                        className="tabular-nums h-10 rounded-lg border border-slate-300 bg-white px-3 text-xs"
-                      />
-                      <input
-                        type="text"
-                        inputMode="numeric"
-                        value={knownSuspect.mobile}
-                        onChange={(e) =>
-                          setKnownSuspect({ ...knownSuspect, mobile: e.target.value })
-                        }
-                        placeholder="شماره تلفن (اگر دارید)"
-                        className="tabular-nums h-10 rounded-lg border border-slate-300 bg-white px-3 text-xs"
-                      />
+                {showSuspectSection && (
+                  <>
+                    <label className="text-xs font-bold text-slate-800">
+                      آیا فردی که این کار را کرده می‌شناسید؟
+                    </label>
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {[
+                        { id: 'known', label: 'می‌شناسم' },
+                        { id: 'suspected', label: 'به کسی شک دارم' },
+                        { id: 'unknown', label: 'ناشناس است' },
+                      ].map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() =>
+                            setSuspectStatus(opt.id as 'known' | 'suspected' | 'unknown')
+                          }
+                          className={`min-h-[40px] rounded-xl border text-xs font-bold transition ${
+                            suspectStatus === opt.id
+                              ? 'border-blue-600 bg-blue-50 text-blue-700'
+                              : 'border-slate-200 bg-white text-slate-700'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
                     </div>
-                    <input
-                      type="text"
-                      value={knownSuspect.relation}
-                      onChange={(e) =>
-                        setKnownSuspect({ ...knownSuspect, relation: e.target.value })
-                      }
-                      placeholder="نسبت یا آشنایی با شما (مثلاً همسایه، همکار، مشتری...)"
-                      className="h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-xs"
-                    />
-                  </div>
+
+                    {suspectStatus === 'unknown' ? (
+                      <textarea
+                        rows={2}
+                        value={unknownSuspectDesc}
+                        onChange={(e) => setUnknownSuspectDesc(e.target.value)}
+                        placeholder="اگر فرد را دیدید، ظاهرش را بنویسید (سن تقریبی، قد، لباس، موتور یا خودرو...)"
+                        className="w-full rounded-xl border border-slate-300 p-3 text-xs focus:border-blue-600 focus:outline-none"
+                      />
+                    ) : (
+                      <div className="space-y-2 rounded-xl bg-slate-50 p-3">
+                        <input
+                          type="text"
+                          value={knownSuspect.name}
+                          onChange={(e) =>
+                            setKnownSuspect({ ...knownSuspect, name: e.target.value })
+                          }
+                          placeholder="نام و نام خانوادگی فرد"
+                          className="h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-xs"
+                        />
+                        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                          <input
+                            type="text"
+                            inputMode="numeric"
+                            value={knownSuspect.nationalId}
+                            onChange={(e) =>
+                              setKnownSuspect({ ...knownSuspect, nationalId: e.target.value })
+                            }
+                            placeholder="کد ملی (اگر می‌دانید)"
+                            className="tabular-nums h-10 rounded-lg border border-slate-300 bg-white px-3 text-xs"
+                          />
+                          <input
+                            type="text"
+                            inputMode="numeric"
+                            value={knownSuspect.mobile}
+                            onChange={(e) =>
+                              setKnownSuspect({ ...knownSuspect, mobile: e.target.value })
+                            }
+                            placeholder="شماره تلفن (اگر دارید)"
+                            className="tabular-nums h-10 rounded-lg border border-slate-300 bg-white px-3 text-xs"
+                          />
+                        </div>
+                        <input
+                          type="text"
+                          value={knownSuspect.relation}
+                          onChange={(e) =>
+                            setKnownSuspect({ ...knownSuspect, relation: e.target.value })
+                          }
+                          placeholder="نسبت یا آشنایی با شما (مثلاً همسایه، همکار، مشتری...)"
+                          className="h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-xs"
+                        />
+                      </div>
+                    )}
+                  </>
                 )}
 
-                <div className="space-y-2 border-t border-slate-100 pt-3">
-                  <label className="text-xs font-bold text-slate-800">
-                    آیا در محل یا مسیر دوربین مداربسته وجود دارد؟
-                  </label>
-                  <div className="grid grid-cols-3 gap-1.5">
-                    {[
-                      { id: 'yes', label: 'بله وجود دارد' },
-                      { id: 'no', label: 'خیر' },
-                      { id: 'unsure', label: 'نمی‌دانم' },
-                    ].map((c) => (
-                      <button
-                        key={c.id}
-                        type="button"
-                        onClick={() => setCctvChoice(c.id as 'yes' | 'no' | 'unsure')}
-                        className={`min-h-[38px] rounded-xl border text-xs font-semibold ${
-                          cctvChoice === c.id
-                            ? 'border-blue-600 bg-blue-50 text-blue-700'
-                            : 'border-slate-200 bg-white text-slate-700'
-                        }`}
-                      >
-                        {c.label}
-                      </button>
-                    ))}
-                  </div>
-                  {cctvChoice === 'yes' && (
-                    <input
-                      type="text"
-                      value={cctvPlace}
-                      onChange={(e) => setCctvPlace(e.target.value)}
-                      placeholder="دوربین دقیقاً کجاست؟ (مثلاً سر کوچه روی تابلوی مغازه...)"
-                      className="h-10 w-full rounded-xl border border-slate-300 px-3 text-xs"
-                    />
-                  )}
-                </div>
+                {showWitnessCctv && (
+                  <>
+                    <div
+                      className={`space-y-2 ${
+                        showSuspectSection ? 'border-t border-slate-100 pt-3' : ''
+                      }`}
+                    >
+                      <label className="text-xs font-bold text-slate-800">
+                        آیا در محل یا مسیر دوربین مداربسته وجود دارد؟
+                      </label>
+                      <div className="grid grid-cols-3 gap-1.5">
+                        {[
+                          { id: 'yes', label: 'بله وجود دارد' },
+                          { id: 'no', label: 'خیر' },
+                          { id: 'unsure', label: 'نمی‌دانم' },
+                        ].map((c) => (
+                          <button
+                            key={c.id}
+                            type="button"
+                            onClick={() => setCctvChoice(c.id as 'yes' | 'no' | 'unsure')}
+                            className={`min-h-[38px] rounded-xl border text-xs font-semibold ${
+                              cctvChoice === c.id
+                                ? 'border-blue-600 bg-blue-50 text-blue-700'
+                                : 'border-slate-200 bg-white text-slate-700'
+                            }`}
+                          >
+                            {c.label}
+                          </button>
+                        ))}
+                      </div>
+                      {cctvChoice === 'yes' && (
+                        <input
+                          type="text"
+                          value={cctvPlace}
+                          onChange={(e) => setCctvPlace(e.target.value)}
+                          placeholder="دوربین دقیقاً کجاست؟ (مثلاً سر کوچه روی تابلوی مغازه...)"
+                          className="h-10 w-full rounded-xl border border-slate-300 px-3 text-xs"
+                        />
+                      )}
+                    </div>
 
-                <div>
-                  <label className="text-xs font-bold text-slate-800">
-                    شاهد (اگر کسی ماجرا را دیده، نام و تلفن را بنویسید — اختیاری)
-                  </label>
-                  <input
-                    type="text"
-                    value={witnessInfo}
-                    onChange={(e) => setWitnessInfo(e.target.value)}
-                    placeholder="مثلاً آقای رضایی ۰۹۱۲..."
-                    className="mt-1.5 h-10 w-full rounded-xl border border-slate-300 px-3 text-xs"
-                  />
-                </div>
+                    <div>
+                      <label className="text-xs font-bold text-slate-800">
+                        شاهد (اگر کسی در محل حاضر بوده و دیده، نام و تلفن را بنویسید — اختیاری)
+                      </label>
+                      <input
+                        type="text"
+                        value={witnessInfo}
+                        onChange={(e) => setWitnessInfo(e.target.value)}
+                        placeholder="مثلاً آقای رضایی ۰۹۱۲..."
+                        className="mt-1.5 h-10 w-full rounded-xl border border-slate-300 px-3 text-xs"
+                      />
+                    </div>
+                  </>
+                )}
               </div>
             )}
 
@@ -2110,7 +2652,7 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
                     : 'مشخصات هویتی شما خودکار از سامانه دریافت شد'}
                 </span>
               </div>
-              <div className="grid grid-cols-2 gap-2 rounded-xl bg-white/80 p-3 text-xs text-slate-800">
+              <div className="grid grid-cols-1 gap-2 rounded-xl bg-white/80 p-3 text-xs text-slate-800 sm:grid-cols-2">
                 <div>
                   <span className="text-slate-500">نام: </span>
                   <strong className="font-bold">محمدرضا یزدان پناه نامقی</strong>
@@ -2160,44 +2702,231 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
               </div>
             )}
 
-            {/* Address & Postal Code Confirmation */}
+            {/* Residence Address & Postal Code (Sakha Inquiry OR Manual Entry) */}
             <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-              <label className="text-xs font-bold text-slate-800">
-                نشانی و کد پستی محل سکونت (پیش‌پر شده؛ در صورت تغییر اصلاح کنید)
-              </label>
-              <input
-                type="text"
-                value={citizenAddress}
-                onChange={(e) => setCitizenAddress(e.target.value)}
-                className="h-11 w-full rounded-xl border border-slate-300 px-3 text-xs"
-              />
-              <div>
-                <input
-                  type="text"
-                  inputMode="numeric"
-                  value={toPersianDigits(citizenPostal)}
-                  onChange={(e) => setCitizenPostal(e.target.value)}
-                  placeholder="کد پستی ۱۰ رقمی"
-                  className="tabular-nums h-10 w-full rounded-xl border border-slate-300 px-3 text-xs"
-                />
-                {citizenPostal && !postalCheck.valid && (
-                  <p className="mt-1 text-[11px] text-rose-600">{postalCheck.message}</p>
-                )}
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <MapPin className="h-4 w-4 text-blue-600" />
+                  <label className="text-xs font-extrabold text-slate-900">
+                    نشانی و کد پستی محل سکونت شما
+                  </label>
+                </div>
+                <span className="text-[10px] font-semibold text-rose-600">اجباری</span>
               </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAddressSourceMode('sakha');
+                    const allSakha = customSakhaResult
+                      ? [...USER_SAKHA_ADDRESSES, customSakhaResult]
+                      : USER_SAKHA_ADDRESSES;
+                    const chosen =
+                      allSakha.find((a) => a.id === selectedSakhaId) || USER_SAKHA_ADDRESSES[0];
+                    setSelectedSakhaId(chosen.id);
+                    setCitizenAddress(chosen.fullAddress);
+                    setCitizenPostal(toPersianDigits(chosen.postalCode));
+                    setSakhaError('');
+                  }}
+                  className={`flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border px-2.5 text-xs font-bold transition ${
+                    addressSourceMode === 'sakha'
+                      ? 'border-blue-600 bg-blue-50 text-blue-800 shadow-xs'
+                      : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                  }`}
+                >
+                  <Sparkles className="h-3.5 w-3.5" />
+                  <span>استعلام از سامانه سخا</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAddressSourceMode('manual');
+                    setSakhaError('');
+                  }}
+                  className={`flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border px-2.5 text-xs font-bold transition ${
+                    addressSourceMode === 'manual'
+                      ? 'border-blue-600 bg-blue-50 text-blue-800 shadow-xs'
+                      : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                  }`}
+                >
+                  <Edit3 className="h-3.5 w-3.5" />
+                  <span>ورود دستی نشانی</span>
+                </button>
+              </div>
+
+              {addressSourceMode === 'sakha' ? (
+                <div className="space-y-3">
+                  <div className="space-y-2">
+                    <div className="text-[11px] font-bold text-slate-700">
+                      کدهای پستی ثبت‌شده شما در سامانه سخا (انتخاب کنید):
+                    </div>
+                    {[
+                      ...USER_SAKHA_ADDRESSES,
+                      ...(customSakhaResult &&
+                      !USER_SAKHA_ADDRESSES.some((a) => a.postalCode === customSakhaResult.postalCode)
+                        ? [customSakhaResult]
+                        : []),
+                    ].map((addr) => {
+                      const active = selectedSakhaId === addr.id;
+                      return (
+                        <button
+                          key={addr.id}
+                          type="button"
+                          onClick={() => {
+                            setSelectedSakhaId(addr.id);
+                            setCitizenAddress(addr.fullAddress);
+                            setCitizenPostal(toPersianDigits(addr.postalCode));
+                            setSakhaError('');
+                          }}
+                          className={`flex w-full items-start justify-between gap-3 rounded-xl border p-3 text-right transition ${
+                            active
+                              ? 'border-blue-600 bg-blue-50/70 ring-1 ring-blue-200'
+                              : 'border-slate-200 bg-slate-50/60 hover:border-blue-300 hover:bg-white'
+                          }`}
+                        >
+                          <div className="min-w-0 space-y-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="text-xs font-extrabold text-slate-900">
+                                {addr.title}
+                              </span>
+                              <span className="tabular-nums rounded-md border border-blue-200 bg-white px-2 py-0.5 text-[10px] font-bold text-blue-800">
+                                کد پستی: {toPersianDigits(addr.postalCode)}
+                              </span>
+                            </div>
+                            <p className="text-[11px] leading-relaxed text-slate-700">
+                              {addr.fullAddress}
+                            </p>
+                            <div className="text-[10px] font-medium text-emerald-700">
+                              {addr.verifiedSource}
+                            </div>
+                          </div>
+                          <div
+                            className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border ${
+                              active
+                                ? 'border-blue-600 bg-blue-600 text-white'
+                                : 'border-slate-300 bg-white'
+                            }`}
+                          >
+                            {active && <CheckCircle2 className="h-3.5 w-3.5" />}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Inquiry another postal code via Sakha */}
+                  <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-2">
+                    <div className="text-[11px] font-bold text-slate-700">
+                      استعلام نشانی با کد پستی دیگر از سامانه سخا:
+                    </div>
+                    <div className="flex flex-col gap-2 sm:flex-row">
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        maxLength={10}
+                        value={toPersianDigits(sakhaPostalInput)}
+                        onChange={(e) => {
+                          setSakhaPostalInput(toEnglishDigits(e.target.value).replace(/\D/g, '').slice(0, 10));
+                          setSakhaError('');
+                        }}
+                        placeholder="کد پستی ۱۰ رقمی را وارد کنید (مثلاً ۱۴۵۷۸۳۲۱۰۹)"
+                        className="tabular-nums h-10 flex-1 rounded-xl border border-slate-300 bg-white px-3 text-xs focus:border-blue-600 focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const chk = validatePostalCode(sakhaPostalInput);
+                          if (!chk.valid) {
+                            setSakhaError(chk.message || 'کد پستی باید دقیقاً ۱۰ رقم معتبر باشد.');
+                            return;
+                          }
+                          const res = lookupSakhaByPostalCode(sakhaPostalInput);
+                          if (!res) {
+                            setSakhaError('نشانی مرتبط با این کد پستی در سامانه سخا یافت نشد.');
+                            return;
+                          }
+                          setCustomSakhaResult(res);
+                          setSelectedSakhaId(res.id);
+                          setCitizenAddress(res.fullAddress);
+                          setCitizenPostal(toPersianDigits(res.postalCode));
+                          setSakhaPostalInput('');
+                          setSakhaError('');
+                        }}
+                        className="inline-flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-xl bg-blue-600 px-3.5 text-xs font-bold text-white transition hover:bg-blue-700"
+                      >
+                        <Search className="h-3.5 w-3.5" />
+                        <span>استعلام از سخا</span>
+                      </button>
+                    </div>
+                    {sakhaError && <p className="text-[11px] font-semibold text-rose-600">{sakhaError}</p>}
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-2.5">
+                  <div>
+                    <label className="text-[11px] font-bold text-slate-700">
+                      کد پستی ۱۰ رقمی محل سکونت
+                    </label>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      maxLength={10}
+                      value={toPersianDigits(citizenPostal)}
+                      onChange={(e) =>
+                        setCitizenPostal(toEnglishDigits(e.target.value).replace(/\D/g, '').slice(0, 10))
+                      }
+                      placeholder="کد پستی ۱۰ رقمی"
+                      className="tabular-nums mt-1 h-10 w-full rounded-xl border border-slate-300 px-3 text-xs focus:border-blue-600 focus:outline-none"
+                    />
+                    {citizenPostal && !postalCheck.valid && (
+                      <p className="mt-1 text-[11px] text-rose-600">{postalCheck.message}</p>
+                    )}
+                  </div>
+                  <div>
+                    <label className="text-[11px] font-bold text-slate-700">
+                      نشانی کامل محل سکونت (استان، شهر، خیابان، کوچه، پلاک و واحد)
+                    </label>
+                    <textarea
+                      rows={2}
+                      value={citizenAddress}
+                      onChange={(e) => setCitizenAddress(e.target.value)}
+                      placeholder="نشانی دقیق محل سکونت خود را وارد کنید..."
+                      className="mt-1 w-full rounded-xl border border-slate-300 p-3 text-xs leading-relaxed focus:border-blue-600 focus:outline-none"
+                    />
+                  </div>
+                </div>
+              )}
+
+              {/* Selected Residence Summary */}
+              {citizenAddress.trim() && (
+                <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 px-3 py-2 text-[11px] text-emerald-950">
+                  <div className="flex flex-wrap items-center justify-between gap-1 font-bold text-emerald-900">
+                    <span>نشانی ثبت‌شده در پرونده:</span>
+                    <span className="tabular-nums text-[10px] font-bold text-emerald-700">
+                      {addressSourceMode === 'sakha' ? 'تاییدشده از سامانه سخا' : 'ورود دستی'} · کد پستی:{' '}
+                      {toPersianDigits(citizenPostal || '---')}
+                    </span>
+                  </div>
+                  <div className="mt-1 leading-relaxed text-slate-800">{citizenAddress}</div>
+                </div>
+              )}
             </div>
 
             {/* Role Selection */}
             {!forOther && (
               <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
                 <label className="text-xs font-bold text-slate-800">
-                  این گزارش را از طرف چه کسی ثبت می‌کنید؟
+                  {isPureService
+                    ? 'این درخواست از طرف چه کسی ثبت می‌شود؟'
+                    : 'این گزارش را از طرف چه کسی ثبت می‌کنید؟'}
                 </label>
                 <select
                   value={roleId}
                   onChange={(e) => setRoleId(e.target.value)}
                   className="h-11 w-full rounded-xl border border-slate-300 bg-white px-3 text-xs"
                 >
-                  {ROLE_OPTIONS.map((r) => (
+                  {roleOptionsToUse.map((r) => (
                     <option key={r.id} value={r.id}>
                       {r.label}
                     </option>
@@ -2246,6 +2975,7 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
 
                 <div className="space-y-3">
                   {certificateSpecs.map((spec) => {
+                    const isCertRequested = certRequestedMap[spec.id] !== false;
                     const toneCls =
                       spec.badgeTone === 'rose'
                         ? 'bg-rose-50 text-rose-700 border-rose-200'
@@ -2261,19 +2991,45 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
                     return (
                       <div
                         key={spec.id}
-                        className="space-y-2.5 rounded-2xl border border-slate-200 bg-slate-50/70 p-3.5"
+                        className={`space-y-2.5 rounded-2xl border p-3.5 transition ${
+                          isCertRequested
+                            ? 'border-blue-200 bg-slate-50/70'
+                            : 'border-slate-200 bg-slate-100/50 opacity-75'
+                        }`}
                       >
                         <div className="flex flex-wrap items-start justify-between gap-2">
-                          <div>
-                            <div className="text-xs font-extrabold text-slate-900">{spec.title}</div>
-                            <p className="mt-0.5 text-[11px] text-slate-600">{spec.reason}</p>
-                          </div>
+                          <label className="flex cursor-pointer items-start gap-2.5">
+                            <input
+                              type="checkbox"
+                              checked={isCertRequested}
+                              onChange={(e) =>
+                                setCertRequestedMap((prev) => ({
+                                  ...prev,
+                                  [spec.id]: e.target.checked,
+                                }))
+                              }
+                              className="mt-0.5 h-4 w-4 rounded border-slate-300 text-blue-600"
+                            />
+                            <div>
+                              <div className="text-xs font-extrabold text-slate-900">
+                                {spec.title}
+                              </div>
+                              <p className="mt-0.5 text-[11px] text-slate-600">{spec.reason}</p>
+                              <p className="mt-0.5 text-[10px] font-bold text-emerald-700">
+                                {isCertRequested
+                                  ? 'درخواست صدور ثبت می‌شود · پس از تایید کلانتری، دکمه دریافت گواهی زیر پرونده شما فعال می‌گردد.'
+                                  : 'درخواست این گواهی غیرفعال شده است (برای درخواست تیک بزنید).'}
+                              </p>
+                            </div>
+                          </label>
                           <span
                             className={`shrink-0 rounded-lg border px-2 py-0.5 text-[10px] font-bold ${toneCls}`}
                           >
                             {spec.badgeText}
                           </span>
                         </div>
+                        {isCertRequested && (
+                          <div className="space-y-2.5">
 
                         {spec.prefilledHighlights.length > 0 && (
                           <div className="grid grid-cols-1 gap-1.5 rounded-xl bg-white p-2.5 text-[11px] text-slate-700 sm:grid-cols-2">
@@ -2383,12 +3139,75 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
                             </label>
                           </div>
                         )}
+                          </div>
+                        )}
                       </div>
                     );
                   })}
                 </div>
               </div>
             )}
+
+            {/* Smart Uninsured Alert + Faraja Letterhead & Preliminary Approval Preview */}
+            {vehicleSmartInfo && (
+              <div
+                className={`flex items-start gap-2.5 rounded-2xl border p-4 text-xs ${
+                  vehicleSmartInfo.insurance.hasInsurance
+                    ? 'border-emerald-200 bg-emerald-50 text-emerald-950'
+                    : 'border-rose-300 bg-rose-50 text-rose-950'
+                }`}
+              >
+                {vehicleSmartInfo.insurance.hasInsurance ? (
+                  <ShieldCheck className="mt-0.5 h-5 w-5 shrink-0 text-emerald-600" />
+                ) : (
+                  <ShieldAlert className="mt-0.5 h-5 w-5 shrink-0 text-rose-600" />
+                )}
+                <div className="space-y-1">
+                  <div className="font-extrabold">
+                    {vehicleSmartInfo.insurance.hasInsurance
+                      ? `بیمه‌نامه وسیله نقلیه از بیمه مرکزی دریافت شد (${vehicleSmartInfo.insurance.companyName})`
+                      : 'هشدار مهم: خودرو/موتور شما فاقد بیمه‌نامه معتبر است'}
+                  </div>
+                  <p className="text-[11px] leading-relaxed">
+                    {vehicleSmartInfo.insurance.alertMessage}
+                  </p>
+                </div>
+              </div>
+            )}
+
+            <div className="space-y-2 rounded-2xl border border-blue-200 bg-blue-50/70 p-4 text-xs text-blue-950">
+              <div className="flex items-center gap-2 font-extrabold">
+                <FileText className="h-4 w-4 text-blue-700" />
+                <span>سربرگ رسمی فراجا و روند تایید اولیه کلانتری</span>
+              </div>
+              <div className="grid grid-cols-1 gap-1.5 rounded-xl bg-white p-3 text-[11px] sm:grid-cols-2">
+                <div>
+                  <span className="text-slate-500">از: </span>
+                  <strong className="text-slate-900">
+                    {isRouteService ? `${selectedZone.station} (مبدأ)` : selectedZone.station}
+                  </strong>
+                </div>
+                <div>
+                  <span className="text-slate-500">به: </span>
+                  <strong className="text-blue-900">
+                    {isRouteService && destZone.id !== selectedZone.id
+                      ? `${destZone.station} (مقصد) و ایست‌های بازرسی مسیر`
+                      : getOfficialReferralDestination(
+                          activeCase,
+                          buildCertificateRecords(
+                            certificateSpecs,
+                            certFormValues,
+                            uploadedDocs,
+                            certRequestedMap
+                          )
+                        )}
+                  </strong>
+                </div>
+              </div>
+              <p className="text-[11px] leading-relaxed text-blue-900">
+                پس از ثبت این مرحله، پرونده وارد مرحله <strong>تایید اولیه</strong> می‌شود و پس از تایید کلانتری، ثبت نهایی و نامه رسمی با سربرگ فراجا و اطلاعات کامل شما صادر خواهد شد.
+              </p>
+            </div>
 
             {/* Notification & Pledge */}
             <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
@@ -2423,15 +3242,23 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
                   className="mt-0.5 h-4 w-4 rounded border-slate-300 text-blue-600"
                 />
                 <span>
-                  <strong className="font-bold">تعهد صحت اطلاعات:</strong> تایید می‌کنم همه اطلاعات
-                  واردشده واقعی و درست است و از عواقب قانونی گزارش خلاف واقع آگاه هستم.
+                  <strong className="font-bold">تعهد صحت اطلاعات:</strong>{' '}
+                  {isPureService
+                    ? 'تایید می‌کنم همه اطلاعات و مدارک ارائه‌شده در این درخواست واقعی و معتبر است و از مسئولیت قانونی ثبت اطلاعات خلاف واقع آگاه هستم.'
+                    : 'تایید می‌کنم همه اطلاعات واردشده واقعی و درست است و از عواقب قانونی گزارش خلاف واقع آگاه هستم.'}
                 </span>
               </label>
 
-              {!pledged && (
+              {(!pledged || !citizenAddress.trim() || (citizenPostal && !postalCheck.valid)) && (
                 <div className="flex items-center gap-1.5 text-[11px] text-amber-700">
-                  <AlertTriangle className="h-3.5 w-3.5" />
-                  <span>برای ثبت نهایی، تیک تعهد صحت اطلاعات را بزنید.</span>
+                  <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                  <span>
+                    {!citizenAddress.trim()
+                      ? 'لطفاً نشانی محل سکونت خود را از سامانه سخا انتخاب یا به‌صورت دستی وارد کنید.'
+                      : citizenPostal && !postalCheck.valid
+                      ? 'لطفاً کد پستی ۱۰ رقمی معتبر وارد کنید.'
+                      : 'برای ثبت اولیه، تیک تعهد صحت اطلاعات را بزنید.'}
+                  </span>
                 </div>
               )}
             </div>
@@ -2440,18 +3267,22 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
       </div>
 
       {/* Fixed Bottom Navigation Footer */}
-      <footer className="sticky bottom-0 z-20 border-t border-slate-200 bg-white px-4 py-3 sm:px-8">
-        <div className="mx-auto flex max-w-3xl items-center gap-2.5">
-          {step > 1 && (
-            <button
-              type="button"
-              onClick={() => setStep((s) => (s - 1) as 1 | 2 | 3 | 4 | 5)}
-              className="flex h-12 items-center justify-center gap-1 rounded-xl border border-slate-300 px-4 text-xs font-bold text-slate-700 transition hover:bg-slate-50"
-            >
-              <ChevronRight className="h-4 w-4" />
-              <span>قبلی</span>
-            </button>
-          )}
+      <footer className="sticky bottom-0 z-20 border-t border-slate-200 bg-white px-3 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-8">
+        <div className="mx-auto flex max-w-3xl items-center gap-2 sm:gap-2.5">
+          <button
+            type="button"
+            onClick={() => {
+              if (step > 1) {
+                setStep((s) => (s - 1) as 1 | 2 | 3 | 4 | 5);
+              } else {
+                onExit();
+              }
+            }}
+            className="flex h-12 shrink-0 items-center justify-center gap-1 rounded-xl border border-slate-300 px-3 text-xs font-bold text-slate-700 transition hover:bg-slate-50 sm:px-4"
+          >
+            <ChevronRight className="h-4 w-4" />
+            <span>{step > 1 ? 'مرحله قبل' : 'بازگشت'}</span>
+          </button>
 
           {step < 5 ? (
             <button
@@ -2465,16 +3296,17 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
           ) : (
             <button
               type="button"
-              disabled={!pledged}
+              disabled={!pledged || !citizenAddress.trim() || Boolean(citizenPostal && !postalCheck.valid)}
               onClick={handleSubmit}
-              className={`flex h-12 flex-1 items-center justify-center gap-2 rounded-xl text-sm font-bold text-white shadow-sm transition ${
-                pledged
+              className={`flex h-12 flex-1 items-center justify-center gap-2 rounded-xl px-3 text-xs font-bold text-white shadow-sm transition sm:text-sm ${
+                pledged && citizenAddress.trim() && (!citizenPostal || postalCheck.valid)
                   ? 'bg-emerald-600 hover:bg-emerald-700'
                   : 'cursor-not-allowed bg-slate-300 text-slate-500'
               }`}
             >
-              <ShieldCheck className="h-4.5 w-4.5" />
-              <span>تایید و ثبت پرونده در سپهر</span>
+              <ShieldCheck className="h-4.5 w-4.5 shrink-0" />
+              <span className="hidden sm:inline">تایید اولیه و ارسال پرونده به کلانتری</span>
+              <span className="sm:hidden">تایید و ارسال پرونده</span>
             </button>
           )}
         </div>

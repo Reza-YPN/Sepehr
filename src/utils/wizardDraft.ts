@@ -18,6 +18,9 @@ export interface SepehrWizardDraft {
   isUrgentOngoing: boolean;
   selectedZoneId: string;
   addressDetail: string;
+  destZoneId?: string;
+  destAddress?: string;
+  routeDate?: string;
   locationType: string;
   locationTypeOther?: string;
   timeStart: string;

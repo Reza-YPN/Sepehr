@@ -86,6 +86,36 @@ export interface CaseDocDef {
   conditionLabel?: string;
 }
 
+export type ServiceFlowMode =
+  | 'complaint_incident'
+  | 'service_route'
+  | 'service_station'
+  | 'service_incident';
+
+export interface ServiceFormConfig {
+  flowMode: ServiceFlowMode;
+  allowCrossCutting?: boolean;
+  showUrgencyCheck?: boolean;
+  showLocationType?: boolean;
+  showTimeRange?: boolean;
+  showSuspectSection?: boolean;
+  showWitnessCctv?: boolean;
+  step2Title?: string;
+  step2Subtitle?: string;
+  addressLabel?: string;
+  addressPlaceholder?: string;
+  addressRequired?: boolean;
+  originTitle?: string;
+  originAddressLabel?: string;
+  destTitle?: string;
+  destAddressLabel?: string;
+  routeDateLabel?: string;
+  routeDatePlaceholder?: string;
+  storyLabel?: string;
+  storyPlaceholder?: string;
+  storyOptional?: boolean;
+}
+
 export interface SepehrCaseDef {
   code: string; // e.g., CR-01, SV-01
   categoryId: CategoryId;
@@ -103,6 +133,8 @@ export interface SepehrCaseDef {
   allowedLocationTypes?: string[];
   /** Smart default location type when starting this case */
   defaultLocationType?: string;
+  /** Service-specific wizard behavior & tailored Step 1/2/4 configuration */
+  serviceConfig?: ServiceFormConfig;
   /** Optional theft/incident method choices specific to this case */
   methodField?: CaseFieldDef;
   /** Case-specific fields rendered in Step 3 */
@@ -171,6 +203,69 @@ export interface CaseCertificateRecord {
   statusLabel: string;
   summaryLines: { label: string; value: string }[];
   attachedFileName?: string;
+  requested?: boolean;
+  issued?: boolean;
+  issuedAt?: string;
+  certificateCode?: string;
+  recipientAuthority?: string;
+  survey?: CaseSurveyResponse;
+}
+
+export interface SmartVehicleInsuranceInfo {
+  hasInsurance: boolean;
+  companyName?: string;
+  policyNumber?: string;
+  expiryDate?: string;
+  coverageType?: string;
+  alertMessage: string;
+}
+
+export interface SmartVehicleLookupResult {
+  plateText: string;
+  vehicleCategory: 'car' | 'moto';
+  brandModel: string;
+  color: string;
+  year: string;
+  vin: string;
+  engineNo: string;
+  ownerName: string;
+  ownerMatch: boolean;
+  fromRegisteredList: boolean;
+  insurance: SmartVehicleInsuranceInfo;
+}
+
+export type TimelineActionStatus =
+  | 'preliminary'
+  | 'approved'
+  | 'accepted'
+  | 'transferred'
+  | 'judicial_referral'
+  | 'certificate_issued'
+  | 'returned_question'
+  | 'citizen_replied'
+  | 'withdrawn'
+  | 'closed';
+
+export interface CaseTimelineEvent {
+  id: string;
+  date: string;
+  time: string;
+  title: string;
+  unit: string;
+  actionStatus: TimelineActionStatus;
+  description: string;
+  questionFromStation?: string;
+  citizenReply?: string;
+}
+
+export interface CaseSurveyResponse {
+  rating: 1 | 2 | 3 | 4 | 5;
+  emoji: string;
+  ratingLabel: string;
+  quickTags: string[];
+  comment?: string;
+  submittedAt: string;
+  stageContext?: string;
 }
 
 export interface SepehrTrackedCase {
@@ -181,18 +276,41 @@ export interface SepehrTrackedCase {
   relatedCaseTitles?: string[];
   title: string;
   station: string;
-  status: 'active' | 'closed';
+  currentUnit?: string;
+  targetReferralUnit?: string;
+  status: 'active' | 'closed' | 'withdrawn';
+  preliminaryStatus?: 'pending_station' | 'approved' | 'returned_to_citizen' | 'withdrawn';
   stageLabel: string;
   createdAt: string;
+  createdAtTimestamp?: number;
   source: 'app' | 'manual';
   note?: string;
+  withdrawalReason?: string;
+  returnedQuestion?: string;
   beneficiary?: CaseBeneficiary;
   submitter?: {
     fullName: string;
     mobile: string;
+    fatherName?: string;
   };
+  vehicleSmartInfo?: SmartVehicleLookupResult;
   filledDetails?: FilledDetailSection[];
   certificates?: CaseCertificateRecord[];
+  timeline?: CaseTimelineEvent[];
+  survey?: CaseSurveyResponse;
+  inProgressSurvey?: CaseSurveyResponse;
+}
+
+export interface SepehrNotification {
+  id: string;
+  caseId: string;
+  trackingCode: string;
+  caseTitle: string;
+  title: string;
+  message: string;
+  createdAt: string;
+  read: boolean;
+  kind: 'preliminary' | 'approved' | 'transferred' | 'question' | 'withdrawn' | 'closed';
 }
 
 export interface SocialWorkRequest {

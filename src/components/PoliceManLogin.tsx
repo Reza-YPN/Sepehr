@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { AlertCircle, ArrowRight } from 'lucide-react';
 import { toPersianDigits } from '../utils/validators';
+import { SystemDateTimeBadge } from './SystemDateTimeBadge';
 
 interface PoliceManLoginProps {
   onLogin: () => void;
@@ -17,23 +18,30 @@ export const PoliceManLogin: React.FC<PoliceManLoginProps> = ({ onLogin, onCance
   };
 
   return (
-    <div className="flex min-h-full flex-col bg-[#F5F7FA]">
+    <div className="flex min-h-screen flex-col bg-[#F5F7FA]">
       {/* Blue gradient top header matching screenshot 1 */}
-      <div className="relative overflow-hidden bg-gradient-to-b from-[#2E64E5] to-[#4178F6] px-5 pt-6 pb-28 text-white">
+      <div className="relative overflow-hidden bg-gradient-to-b from-[#2E64E5] to-[#4178F6] px-4 pt-5 pb-28 text-white sm:px-6 sm:pt-6">
         {/* Subtle decorative circles matching screenshot */}
         <div className="pointer-events-none absolute -top-10 -right-10 h-40 w-40 rounded-full border-[18px] border-white/10" />
         <div className="pointer-events-none absolute top-4 left-4 h-16 w-16 rounded-full border-[6px] border-white/10" />
 
-        {onCancel && (
-          <button
-            type="button"
-            onClick={onCancel}
-            className="mb-2 inline-flex min-h-[40px] items-center gap-1.5 rounded-full bg-white/15 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-white/25"
-          >
-            <ArrowRight className="h-4 w-4" />
-            <span>بازگشت به صفحه اصلی</span>
-          </button>
-        )}
+        <div className="mx-auto mb-2 flex max-w-5xl items-center justify-between gap-2">
+          {onCancel ? (
+            <button
+              type="button"
+              onClick={onCancel}
+              className="inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-full bg-white/15 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-white/25"
+            >
+              <ArrowRight className="h-4 w-4" />
+              <span className="hidden sm:inline">بازگشت به صفحه اصلی</span>
+              <span className="sm:hidden">بازگشت</span>
+            </button>
+          ) : (
+            <span />
+          )}
+
+          <SystemDateTimeBadge variant="darkHeader" compact />
+        </div>
 
         <div className="flex flex-col items-center justify-center pt-2">
           {/* Police-e Man white circular mark */}
@@ -47,10 +55,10 @@ export const PoliceManLogin: React.FC<PoliceManLoginProps> = ({ onLogin, onCance
       </div>
 
       {/* Overlapping Login Card */}
-      <div className="mx-auto -mt-20 w-full max-w-md px-5 pb-6">
+      <div className="mx-auto -mt-20 w-full max-w-md px-4 pb-8 sm:px-5">
         <form
           onSubmit={handleSubmit}
-          className="rounded-2xl bg-white px-5 py-7 shadow-[0_10px_30px_rgba(15,23,42,0.08)]"
+          className="rounded-2xl bg-white px-4 py-6 shadow-[0_10px_30px_rgba(15,23,42,0.08)] sm:px-6 sm:py-7"
         >
           <h2 className="text-center text-xl font-bold text-slate-900">ورود</h2>
           <p className="mt-2 text-center text-xs leading-relaxed text-slate-500">

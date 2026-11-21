@@ -111,14 +111,18 @@ export const SepehrCategoryLogo: React.FC<CategoryLogoProps> = ({ categoryId, si
         </svg>
       ),
     },
-    // 7. Non-crime Police Services (خدمات کلانتری و امور اداری) — minimal document stamp/check
+    // 7. Non-crime Police Services (خدمات انتظامی) — official document with shield emblem
     services: {
       bg: 'bg-gradient-to-br from-[#3B82F6] to-[#1D4ED8]',
       blob: 'bg-blue-100',
       svg: (
         <svg viewBox="0 0 32 32" className={`${iconSize} text-white`} fill="none" aria-hidden="true">
-          <rect x="7" y="4.5" width="18" height="23" rx="3" stroke="currentColor" strokeWidth="2" />
-          <path d="M11.5 11.5h9M11.5 16h9M11.5 20.5h5.5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+          <rect x="6.5" y="4.5" width="19" height="23" rx="3.5" stroke="currentColor" strokeWidth="2" />
+          <path d="M11 10.5h10M11 15h6" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+          <path
+            d="M16 19.5c2 0 3.5.9 3.5 2.2v1.3c0 1.4-1.4 2.5-3.5 3-2.1-.5-3.5-1.6-3.5-3v-1.3c0-1.3 1.5-2.2 3.5-2.2Z"
+            fill="currentColor"
+          />
         </svg>
       ),
     },

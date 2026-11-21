@@ -12,6 +12,8 @@ import {
   RotateCw,
   LogOut,
 } from 'lucide-react';
+import { SystemDateTimeBadge } from './SystemDateTimeBadge';
+import { useLiveSystemDateTime } from '../utils/dateTime';
 
 interface PoliceManHomeProps {
   onOpenSepehr: () => void;
@@ -27,6 +29,7 @@ interface DummyServiceItem {
 }
 
 export const PoliceManHome: React.FC<PoliceManHomeProps> = ({ onOpenSepehr, onOpenLogin }) => {
+  const { date, timeShort } = useLiveSystemDateTime();
   // Exact 8 display-only icons matching the screenshot (Row 1 and Row 2 RTL)
   const dummyServices: DummyServiceItem[] = [
     {
@@ -94,12 +97,17 @@ export const PoliceManHome: React.FC<PoliceManHomeProps> = ({ onOpenSepehr, onOp
   return (
     <div className="flex min-h-screen w-full flex-col bg-[#F5F7FA]">
       {/* Full-width Top Blue Gradient Header matching screenshot 2 */}
-      <header className="relative overflow-hidden bg-gradient-to-l from-[#2A5EE3] via-[#346CEB] to-[#4178F6] px-5 pt-6 pb-14 text-white sm:px-8">
+      <header className="relative overflow-hidden bg-gradient-to-l from-[#2A5EE3] via-[#346CEB] to-[#4178F6] px-4 pt-5 pb-12 text-white sm:px-8 sm:pt-6 sm:pb-14">
         {/* Subtle decorative background waves */}
         <div className="pointer-events-none absolute -top-12 -left-10 h-44 w-44 rounded-full border-[22px] border-white/10" />
         <div className="pointer-events-none absolute -bottom-10 right-1/3 h-32 w-32 rounded-full border-[14px] border-white/5" />
 
-        <div className="relative mx-auto flex max-w-5xl items-center justify-between gap-3">
+        <div className="relative mx-auto mb-3.5 flex max-w-5xl flex-wrap items-center justify-between gap-2">
+          <span className="text-[11px] font-semibold text-blue-100">سامانه جامع خدمات پلیس من</span>
+          <SystemDateTimeBadge variant="darkHeader" compact />
+        </div>
+
+        <div className="relative mx-auto flex max-w-5xl items-center justify-between gap-2.5 sm:gap-3">
           {/* Right side (RTL): User avatar + Name + Phone */}
           <div className="flex items-center gap-3.5">
             <button
@@ -149,10 +157,10 @@ export const PoliceManHome: React.FC<PoliceManHomeProps> = ({ onOpenSepehr, onOp
       </header>
 
       {/* Main White Rounded Sheet spanning full screen width */}
-      <main className="-mt-7 flex-1 rounded-t-[28px] bg-white px-4 pt-8 pb-10 shadow-[0_-4px_20px_rgba(15,23,42,0.05)] sm:px-8">
+      <main className="-mt-7 flex-1 rounded-t-[28px] bg-white px-3.5 pt-7 pb-10 shadow-[0_-4px_20px_rgba(15,23,42,0.05)] sm:px-8 sm:pt-8">
         <div className="mx-auto max-w-5xl">
           {/* Services Grid */}
-          <div className="grid grid-cols-4 gap-x-3 gap-y-7 sm:grid-cols-5 lg:grid-cols-9">
+          <div className="grid grid-cols-3 gap-x-2.5 gap-y-6 min-[400px]:grid-cols-4 sm:grid-cols-5 sm:gap-x-3 sm:gap-y-7 lg:grid-cols-9">
             {dummyServices.map((item) => (
               <div
                 key={item.id}
@@ -191,14 +199,14 @@ export const PoliceManHome: React.FC<PoliceManHomeProps> = ({ onOpenSepehr, onOp
                   />
                 </div>
               </div>
-              <span className="mt-2.5 text-xs font-bold leading-tight text-blue-700 group-hover:text-blue-800">
-                سپهر
+              <span className="mt-2.5 text-[11px] font-bold leading-tight text-blue-700 group-hover:text-blue-800 sm:text-xs">
+                کلانتری مجازی (سپهر)
               </span>
             </button>
           </div>
 
           <div className="mt-7 rounded-xl border border-blue-100 bg-blue-50/70 px-4 py-3 text-xs leading-relaxed text-blue-800">
-            برای ورود به سامانه خدمات کلانتری، روی آیکون <strong className="font-bold">سپهر</strong> بزنید. (سایر دکمه‌های این صفحه فعلاً نمایشی هستند.)
+            برای ورود به سامانه خدمات کلانتری، روی آیکون <strong className="font-bold">کلانتری مجازی (سپهر)</strong> بزنید. (سایر دکمه‌های این صفحه فعلاً نمایشی هستند.)
           </div>
 
           {/* Display-only "خلافی" section matching screenshot 2 */}
@@ -206,12 +214,12 @@ export const PoliceManHome: React.FC<PoliceManHomeProps> = ({ onOpenSepehr, onOp
             <div className="flex items-center justify-between">
               <h2 className="text-sm font-bold text-slate-900">خلافی</h2>
               <div className="flex items-center gap-1.5 text-xs text-slate-500">
-                <span className="tabular-nums">۱۴۰۵/۰۸/۲۵-۰۸:۰۶</span>
+                <span className="tabular-nums">{date}-{timeShort}</span>
                 <RotateCw className="h-3.5 w-3.5 text-blue-600" />
               </div>
             </div>
 
-            <div className="mt-3 flex max-w-md cursor-default items-center justify-between rounded-2xl border border-slate-200/80 bg-white px-4 py-3.5 shadow-[0_2px_10px_rgba(15,23,42,0.03)]">
+            <div className="mt-3 flex w-full max-w-md cursor-default items-center justify-between gap-2 rounded-2xl border border-slate-200/80 bg-white px-3.5 py-3 shadow-[0_2px_10px_rgba(15,23,42,0.03)] sm:px-4 sm:py-3.5">
               <span className="text-xs font-bold text-slate-800">پژو سواری</span>
 
               {/* Display-only Iranian car plate 40 | 163 م 84 */}

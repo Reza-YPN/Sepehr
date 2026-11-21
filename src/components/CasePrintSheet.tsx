@@ -1,51 +1,93 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import QRCode from 'qrcode';
-import { Download, Printer, X, ShieldCheck, Building2, Calendar, UserCheck } from 'lucide-react';
+import { ArrowRight, Download, Loader2, Printer, X, ShieldCheck } from 'lucide-react';
 import { SepehrTrackedCase } from '../types/sepehr';
+import { getCaseByCode } from '../data/sepehrCatalog';
+import { getOfficialReferralDestination } from '../utils/smartSystems';
 import { toPersianDigits } from '../utils/validators';
+import { SystemDateTimeBadge } from './SystemDateTimeBadge';
+import { useLiveSystemDateTime } from '../utils/dateTime';
+import { exportElementToPdf, loadImageAsDataUrl, printSinglePageA4 } from '../utils/pdfExport';
+import { CaseBarcode } from './CaseBarcode';
 
 interface CasePrintSheetProps {
   trackedCase: SepehrTrackedCase;
   onClose: () => void;
 }
 
+function buildCaseSignatureId(trackingCode: string, station: string): string {
+  const raw = `${trackingCode}-${station}`;
+  let hash = 0;
+  for (let i = 0; i < raw.length; i++) {
+    hash = (hash * 31 + raw.charCodeAt(i)) >>> 0;
+  }
+  return `DSIG-SPR-${hash.toString(16).toUpperCase().padStart(8, '0')}`;
+}
+
 export const CasePrintSheet: React.FC<CasePrintSheetProps> = ({ trackedCase, onClose }) => {
+  const { date: sysDate, timeShort: sysTime } = useLiveSystemDateTime();
   const [qrDataUrl, setQrDataUrl] = useState<string>('');
-  const [qrSvgString, setQrSvgString] = useState<string>('');
+  const [logoDataUrl, setLogoDataUrl] = useState<string>('/assets/aistudio/image_7c50f73a.png');
+  const [isExportingPdf, setIsExportingPdf] = useState(false);
+  const [exportError, setExportError] = useState('');
+  const sheetRef = useRef<HTMLDivElement | null>(null);
+
+  const caseDef = trackedCase.caseTypeCode ? getCaseByCode(trackedCase.caseTypeCode) : undefined;
+  const referralDestination =
+    trackedCase.targetReferralUnit ||
+    getOfficialReferralDestination(caseDef, trackedCase.certificates || []);
+
+  const citizenName = trackedCase.beneficiary?.fullName || 'محمدرضا یزدان پناه نامقی';
+  const fatherName = trackedCase.submitter?.fatherName || 'حسین';
+  const nationalId = toPersianDigits(trackedCase.beneficiary?.nationalId || '0081234567');
+
+  const isWithdrawn = trackedCase.status === 'withdrawn';
+  const isPreliminaryPending = trackedCase.preliminaryStatus === 'pending_station';
+  const hasCerts = Boolean(trackedCase.certificates && trackedCase.certificates.length > 0);
+  const caseSigId = useMemo(
+    () => buildCaseSignatureId(trackedCase.trackingCode, trackedCase.station),
+    [trackedCase.trackingCode, trackedCase.station]
+  );
+
+  // Compact flattened rows for crisp single-page A4 presentation
+  const flattenedDetails = useMemo(() => {
+    const rows: Array<{ label: string; value: string }> = [];
+    for (const sec of trackedCase.filledDetails || []) {
+      if (hasCerts && sec.section.includes('گواهی‌ها')) continue;
+      for (const item of sec.items) {
+        rows.push({ label: item.label, value: item.value });
+      }
+    }
+    return rows;
+  }, [trackedCase.filledDetails, hasCerts]);
 
   const qrPayload = [
-    `SEPEHR:${trackedCase.trackingCode}`,
+    `FARAJA-SEPEHR:${trackedCase.trackingCode}`,
+    `FROM:${trackedCase.station}`,
+    `TO:${referralDestination}`,
     `TYPE:${trackedCase.caseTypeCode || 'MANUAL'}`,
-    trackedCase.relatedCaseCodes?.length
-      ? `RELATED:${trackedCase.relatedCaseCodes.join(',')}`
-      : '',
-    `STATION:${trackedCase.station}`,
     trackedCase.beneficiary?.nationalId ? `NID:${trackedCase.beneficiary.nationalId}` : '',
     `STATUS:${trackedCase.status}`,
+    `SIG:${caseSigId}`,
   ]
     .filter(Boolean)
     .join('|');
 
   useEffect(() => {
     let active = true;
+    loadImageAsDataUrl(`${window.location.origin}/assets/aistudio/image_7c50f73a.png`).then(
+      (dataUrl) => {
+        if (active && dataUrl) setLogoDataUrl(dataUrl);
+      }
+    );
+
     QRCode.toDataURL(qrPayload, {
-      width: 180,
+      width: 140,
       margin: 1,
       color: { dark: '#0F172A', light: '#FFFFFF' },
     })
       .then((url) => {
         if (active) setQrDataUrl(url);
-      })
-      .catch(() => {});
-
-    QRCode.toString(qrPayload, {
-      type: 'svg',
-      width: 150,
-      margin: 1,
-      color: { dark: '#0F172A', light: '#FFFFFF' },
-    })
-      .then((svg) => {
-        if (active) setQrSvgString(svg);
       })
       .catch(() => {});
 
@@ -55,181 +97,75 @@ export const CasePrintSheet: React.FC<CasePrintSheetProps> = ({ trackedCase, onC
   }, [qrPayload]);
 
   const handlePrint = () => {
-    window.print();
+    printSinglePageA4(sheetRef.current);
   };
 
-  const handleDownloadPrintableFile = () => {
-    const hasCerts = Boolean(trackedCase.certificates && trackedCase.certificates.length > 0);
-    const sectionsHtml = (trackedCase.filledDetails || [])
-      .filter((sec) => !(hasCerts && sec.section.includes('گواهی‌ها')))
-      .map(
-        (sec) => `
-      <div style="margin-top:16px; border:1px solid #E2E8F0; border-radius:12px; padding:12px 16px;">
-        <h3 style="margin:0 0 8px 0; font-size:14px; color:#1E40AF; border-bottom:1px solid #F1F5F9; padding-bottom:6px;">${sec.section}</h3>
-        <table style="width:100%; border-collapse:collapse; font-size:12px;">
-          ${sec.items
-            .map(
-              (item) => `
-            <tr>
-              <td style="padding:5px 0; color:#475569; width:38%; vertical-align:top;">${item.label}</td>
-              <td style="padding:5px 0; color:#0F172A; font-weight:600;">${item.value}</td>
-            </tr>
-          `
-            )
-            .join('')}
-        </table>
-      </div>
-    `
-      )
-      .join('');
-
-    const certificatesHtml = hasCerts
-      ? `
-      <div style="margin-top:16px; border:1.5px solid #93C5FD; background:#EFF6FF; border-radius:12px; padding:12px 16px;">
-        <h3 style="margin:0 0 10px 0; font-size:14px; color:#1E3A8A;">گواهی‌ها، معرفی‌نامه‌ها و فرم‌های تکمیل‌شده پرونده</h3>
-        ${(trackedCase.certificates || [])
-          .map(
-            (cert) => `
-          <div style="background:#fff; border:1px solid #DBEAFE; border-radius:10px; padding:10px 12px; margin-bottom:8px; font-size:12px;">
-            <div style="display:flex; justify-content:space-between; gap:8px; align-items:center;">
-              <strong style="color:#0F172A;">${cert.title}</strong>
-              <span style="background:#ECFDF5; color:#047857; padding:2px 8px; border-radius:6px; font-size:11px; font-weight:bold;">${cert.statusLabel}</span>
-            </div>
-            ${
-              cert.summaryLines.length > 0
-                ? `<div style="margin-top:6px; color:#334155;">${cert.summaryLines
-                    .map((l) => `<div>• ${l.label}: <strong>${l.value}</strong></div>`)
-                    .join('')}</div>`
-                : ''
-            }
-            ${
-              cert.attachedFileName
-                ? `<div style="margin-top:4px; color:#1D4ED8; font-weight:600;">فایل پیوست: ${cert.attachedFileName}</div>`
-                : ''
-            }
-          </div>
-        `
-          )
-          .join('')}
-      </div>
-    `
-      : '';
-
-    const beneficiaryHtml = trackedCase.beneficiary
-      ? `
-      <div style="margin-top:14px; background:#F8FAFC; border:1px solid #CBD5E1; border-radius:12px; padding:12px 16px; font-size:12px;">
-        <strong>صاحب پرونده (شخص آسیب‌دیده / متقاضی):</strong>
-        ${trackedCase.beneficiary.fullName} · کد ملی: ${toPersianDigits(trackedCase.beneficiary.nationalId)} · تاریخ تولد: ${toPersianDigits(trackedCase.beneficiary.birthDate)}
-        ${
-          !trackedCase.beneficiary.isSelf && trackedCase.submitter
-            ? `<div style="margin-top:4px; color:#334155;"><strong>ثبت‌کننده به نیابت:</strong> ${trackedCase.submitter.fullName} (${toPersianDigits(trackedCase.submitter.mobile)})</div>`
-            : ''
-        }
-      </div>
-    `
-      : '';
-
-    const relatedHtml =
-      trackedCase.relatedCaseTitles && trackedCase.relatedCaseTitles.length > 0
-        ? `<div style="margin-top:8px; font-size:12px; color:#334155;"><strong>موضوعات همراه پرونده:</strong> ${trackedCase.relatedCaseTitles.join('، ')}</div>`
-        : '';
-
-    const htmlDoc = `<!doctype html>
-<html lang="fa" dir="rtl">
-<head>
-  <meta charset="UTF-8" />
-  <title>برگه پرونده سپهر - ${trackedCase.trackingCode}</title>
-  <style>
-    body { font-family: Tahoma, Arial, sans-serif; direction: rtl; background:#fff; color:#0F172A; margin:0; padding:24px; line-height:1.7; }
-    .container { max-width:780px; margin:0 auto; border:1.5px solid #CBD5E1; border-radius:16px; padding:24px; }
-    .header { display:flex; justify-content:space-between; align-items:center; border-bottom:2px solid #1E40AF; padding-bottom:14px; gap:16px; }
-    .qr-box { text-align:center; border:1px solid #E2E8F0; border-radius:12px; padding:8px; background:#fff; }
-    @media print { body { padding:0; } .print-btn { display:none; } }
-  </style>
-</head>
-<body>
-  <div class="container">
-    <div class="header">
-      <div>
-        <div style="font-size:12px; color:#1E40AF; font-weight:bold;">سامانه خدمات کلانتری سپهر (اپلیکیشن پلیس من)</div>
-        <h1 style="margin:4px 0; font-size:20px;">برگه خلاصه و پیگیری پرونده</h1>
-        <div style="font-size:13px; margin-top:4px;">کد رهگیری: <strong style="font-size:15px;">${trackedCase.trackingCode}</strong></div>
-        <div style="font-size:12px; color:#475569; margin-top:4px;">کلانتری / مرجع: ${trackedCase.station} · تاریخ ثبت: ${trackedCase.createdAt}</div>
-      </div>
-      <div class="qr-box">
-        ${qrSvgString}
-        <div style="font-size:10px; color:#475569; margin-top:2px;">اسکن جهت پیگیری در کلانتری</div>
-      </div>
-    </div>
-
-    <div style="margin-top:14px;">
-      <div style="font-size:15px; font-weight:bold;">موضوع اصلی: ${trackedCase.title}</div>
-      ${relatedHtml}
-      <div style="font-size:12px; color:#475569; margin-top:4px;">وضعیت فعلی: ${trackedCase.stageLabel}</div>
-    </div>
-
-    ${beneficiaryHtml}
-    ${certificatesHtml}
-    ${sectionsHtml}
-
-    ${
-      trackedCase.note
-        ? `<div style="margin-top:14px; border:1px solid #E2E8F0; border-radius:12px; padding:12px 16px; font-size:12px;"><strong>شرح و یادداشت:</strong><div style="margin-top:4px;">${trackedCase.note}</div></div>`
-        : ''
+  const handleDownloadPdf = async () => {
+    if (!sheetRef.current || isExportingPdf) return;
+    setExportError('');
+    setIsExportingPdf(true);
+    try {
+      const safeCode = trackedCase.trackingCode.replace(/[^\w\d\u06F0-\u06F9-]/g, '');
+      await exportElementToPdf(sheetRef.current, `Nameh-Sepehr-${safeCode || 'Case'}.pdf`);
+    } catch {
+      setExportError('خطا در تولید PDF رخ داد؛ از دکمه چاپ برای ذخیره PDF استفاده کنید.');
+    } finally {
+      setIsExportingPdf(false);
     }
-
-    <div style="margin-top:18px; border-top:1px dashed #CBD5E1; padding-top:10px; font-size:11px; color:#64748B; display:flex; justify-content:space-between;">
-      <span>این برگه با کد رهگیری و QR کد اختصاصی برای مراجعه حضوری به کلانتری صادر شده است.</span>
-      <button class="print-btn" onclick="window.print()" style="padding:6px 12px; background:#1D5BF0; color:#fff; border:none; border-radius:8px; cursor:pointer;">چاپ برگه</button>
-    </div>
-  </div>
-</body>
-</html>`;
-
-    const blob = new Blob([htmlDoc], { type: 'text/html;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `Sepehr-Case-${trackedCase.trackingCode.replace(/[^\w\d\u06F0-\u06F9-]/g, '')}.html`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-3 backdrop-blur-xs sm:p-6">
-      <div className="flex max-h-[92vh] w-full max-w-3xl flex-col overflow-hidden rounded-3xl bg-white shadow-2xl">
-        {/* Top Modal Controls (hidden when printing) */}
-        <div className="no-print flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50 px-5 py-3.5">
-          <div className="flex items-center gap-2 text-sm font-extrabold text-slate-900">
-            <ShieldCheck className="h-5 w-5 text-blue-600" />
-            <span>پیش‌نمایش برگه دانلود و چاپ پرونده</span>
-          </div>
-
-          <div className="flex items-center gap-2">
+    <div className="sepehr-print-modal-root fixed inset-0 z-50 flex items-center justify-center bg-slate-900/65 p-2 backdrop-blur-xs sm:p-4">
+      <div className="sepehr-print-modal-panel flex max-h-[95vh] w-full max-w-[880px] flex-col overflow-hidden rounded-2xl bg-slate-100 shadow-2xl">
+        {/* Top Modal Controls */}
+        <div className="no-print flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-white px-3 py-2.5 sm:px-4 sm:py-3">
+          <div className="flex min-w-0 items-center gap-2 text-sm font-extrabold text-slate-900">
             <button
               type="button"
-              onClick={handleDownloadPrintableFile}
-              className="flex min-h-[40px] items-center gap-1.5 rounded-xl border border-blue-600 bg-white px-3.5 py-1.5 text-xs font-bold text-blue-700 transition hover:bg-blue-50"
+              onClick={onClose}
+              className="inline-flex min-h-[36px] items-center gap-1 rounded-xl border border-slate-300 bg-white px-2.5 py-1 text-xs font-bold text-slate-700 hover:bg-slate-100 whitespace-nowrap shrink-0"
             >
-              <Download className="h-4 w-4" />
-              <span>دانلود برگه (با QR کد)</span>
+              <ArrowRight className="h-4 w-4" />
+              <span>بازگشت</span>
+            </button>
+            <ShieldCheck className="h-4.5 w-4.5 text-blue-700 shrink-0" />
+            <span className="truncate text-xs sm:text-sm">نامه رسمی و خلاصه پرونده کلانتری (قالب A4)</span>
+            <SystemDateTimeBadge variant="lightBar" compact className="hidden md:inline-flex" />
+          </div>
+
+          <div className="flex w-full items-center justify-end gap-1.5 sm:w-auto sm:gap-2">
+            <button
+              type="button"
+              onClick={handleDownloadPdf}
+              disabled={isExportingPdf}
+              className="flex min-h-[38px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white transition hover:bg-emerald-700 disabled:opacity-60 whitespace-nowrap sm:flex-none sm:px-3.5"
+            >
+              {isExportingPdf ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Download className="h-3.5 w-3.5" />
+              )}
+              <span className="hidden sm:inline">
+                {isExportingPdf ? 'در حال ساخت PDF...' : 'دانلود PDF (یک صفحه A4)'}
+              </span>
+              <span className="sm:hidden">
+                {isExportingPdf ? 'در حال ساخت...' : 'دانلود PDF'}
+              </span>
             </button>
 
             <button
               type="button"
               onClick={handlePrint}
-              className="flex min-h-[40px] items-center gap-1.5 rounded-xl bg-[#1D5BF0] px-3.5 py-1.5 text-xs font-bold text-white transition hover:bg-[#1649C7]"
+              className="flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl bg-[#1D5BF0] px-3 py-1.5 text-xs font-bold text-white transition hover:bg-[#1649C7] whitespace-nowrap shrink-0 sm:px-3.5"
             >
-              <Printer className="h-4 w-4" />
-              <span>چاپ / ذخیره PDF</span>
+              <Printer className="h-3.5 w-3.5" />
+              <span>چاپ</span>
             </button>
 
             <button
               type="button"
               onClick={onClose}
-              className="flex h-10 w-10 items-center justify-center rounded-xl text-slate-500 hover:bg-slate-200"
+              className="flex h-9 w-9 items-center justify-center rounded-xl text-slate-500 hover:bg-slate-200 shrink-0"
               aria-label="بستن"
             >
               <X className="h-5 w-5" />
@@ -237,201 +173,317 @@ export const CasePrintSheet: React.FC<CasePrintSheetProps> = ({ trackedCase, onC
           </div>
         </div>
 
-        {/* Printable Document Area */}
-        <div className="overflow-y-auto p-5 sm:p-7">
+        {exportError && (
+          <div className="no-print border-b border-rose-200 bg-rose-50 px-5 py-2 text-xs font-bold text-rose-700">
+            {exportError}
+          </div>
+        )}
+
+        {/* A4 Paper Preview Desk */}
+        <div className="sepehr-print-scroll overflow-auto bg-slate-200/75 p-3 sm:p-5">
+          {/* Official Single-Page A4 Faraja Letterhead */}
           <div
+            ref={sheetRef}
             id="sepehr-print-sheet"
-            className="rounded-2xl border border-slate-300 bg-white p-5 sm:p-6"
+            className="sepehr-a4-sheet border-2 border-slate-900 bg-white p-[3px] shadow-md"
           >
-            {/* Header + QR Code */}
-            <div className="flex flex-col-reverse items-start justify-between gap-4 border-b-2 border-blue-700 pb-4 sm:flex-row sm:items-center">
-              <div className="space-y-1">
-                <div className="flex items-center gap-2">
-                  <div className="h-8 w-8 shrink-0 overflow-hidden rounded-lg bg-[#0046D5]">
+            <div className="flex min-h-[1086px] flex-col justify-between border border-slate-400 px-6 py-4">
+              <div>
+                {/* Official 3-Column Faraja Header */}
+                <header className="grid grid-cols-12 items-start gap-2 border-b-2 border-slate-900 pb-3">
+                  {/* Right Column: Official Hierarchy */}
+                  <div className="col-span-4 pt-1 text-right leading-relaxed">
+                    <div className="text-[10px] font-bold text-slate-700">جمهوری اسلامی ایران</div>
+                    <div className="text-[11px] font-extrabold text-slate-950">
+                      فرماندهی انتظامی جمهوری اسلامی ایران (فراجا)
+                    </div>
+                    <div className="text-[9.5px] font-semibold text-slate-600">
+                      پلیس پیشگیری — کلانتری مجازی (سپهر)
+                    </div>
+                    <div className="mt-0.5 text-[10px] font-extrabold text-[#1E3A8A]">
+                      {trackedCase.station}
+                    </div>
+                  </div>
+
+                  {/* Center Column: بسمه تعالی + Official Faraja Emblem */}
+                  <div className="col-span-4 flex flex-col items-center text-center">
+                    <div className="text-[12.5px] font-extrabold tracking-wide text-slate-950">
+                      بسمه تعالی
+                    </div>
                     <img
-                      src="/assets/aistudio/y3cHMuJ4YPXMk2jMQECW0zWdYOk-Ad9dh4QBRNurgC4npoElQQ_37e0b884.jpg"
-                      alt="لوگوی سامانه سپهر"
-                      className="h-full w-full scale-[1.13] object-cover object-center"
+                      src={logoDataUrl}
+                      alt="لوگوی فرماندهی انتظامی جمهوری اسلامی ایران (فراجا)"
                       referrerPolicy="no-referrer"
+                      className="my-1 h-[64px] w-auto object-contain"
                     />
+                    <div className="border-t border-slate-300 px-3 pt-1 text-[10.5px] font-extrabold text-slate-900">
+                      نامه رسمی و خلاصه پرونده کلانتری
+                    </div>
                   </div>
-                  <div className="text-xs font-bold text-blue-700">
-                    سامانه خدمات کلانتری سپهر — اپلیکیشن پلیس من
-                  </div>
-                </div>
-                <h2 className="text-lg font-extrabold text-slate-900">
-                  برگه رسمی خلاصه پرونده و پیگیری حضوری
-                </h2>
-                <div className="tabular-nums text-sm font-bold text-slate-800">
-                  کد رهگیری: <span className="text-blue-800">{trackedCase.trackingCode}</span>
-                </div>
-                <div className="flex flex-wrap items-center gap-3 pt-1 text-xs text-slate-600">
-                  <span className="flex items-center gap-1">
-                    <Building2 className="h-3.5 w-3.5 text-slate-400" />
-                    {trackedCase.station}
-                  </span>
-                  <span aria-hidden="true">·</span>
-                  <span className="tabular-nums flex items-center gap-1">
-                    <Calendar className="h-3.5 w-3.5 text-slate-400" />
-                    {trackedCase.createdAt}
-                  </span>
-                </div>
-              </div>
 
-              {/* Scannable QR Code */}
-              <div className="flex flex-col items-center rounded-xl border border-slate-200 bg-white p-2.5 text-center shadow-xs">
-                {qrDataUrl ? (
-                  <img
-                    src={qrDataUrl}
-                    alt={`کد QR پرونده ${trackedCase.trackingCode}`}
-                    className="h-28 w-28"
-                    referrerPolicy="no-referrer"
-                  />
-                ) : (
-                  <div className="flex h-28 w-28 items-center justify-center bg-slate-100 text-xs text-slate-500">
-                    در حال ساخت QR...
+                  {/* Left Column: Classification, Tracking Number, Date, Attachment + Dedicated Barcode */}
+                  <div className="col-span-4 border border-slate-700 bg-slate-50/70">
+                    <div className="divide-y divide-slate-300 text-[9.5px] text-slate-800">
+                      <div className="flex items-center justify-between px-2 py-0.5">
+                        <span className="font-semibold text-slate-600">طبقه‌بندی:</span>
+                        <strong className="font-bold text-slate-900">
+                          {trackedCase.caseTypeCode?.startsWith('CR-3') ? 'محرمانه' : 'عادی'}
+                        </strong>
+                      </div>
+                      <div className="flex items-center justify-between px-2 py-0.5">
+                        <span className="font-semibold text-slate-600">شماره:</span>
+                        <strong className="tabular-nums font-extrabold text-[#1E3A8A]">
+                          {trackedCase.trackingCode}
+                        </strong>
+                      </div>
+                      <div className="flex items-center justify-between px-2 py-0.5">
+                        <span className="font-semibold text-slate-600">تاریخ:</span>
+                        <strong className="tabular-nums font-bold text-slate-900">
+                          {trackedCase.createdAt}
+                        </strong>
+                      </div>
+                      <div className="flex items-center justify-between px-2 py-0.5">
+                        <span className="font-semibold text-slate-600">پیوست:</span>
+                        <strong className="font-bold text-slate-900">
+                          {hasCerts ? 'دارد (ضمیمه سامانه)' : 'ندارد'}
+                        </strong>
+                      </div>
+                    </div>
+                    <div className="border-t border-slate-400 bg-white px-2 py-1">
+                      <CaseBarcode value={trackedCase.trackingCode} height={22} />
+                    </div>
                   </div>
-                )}
-                <span className="mt-1 text-[10px] font-semibold text-slate-600">
-                  اسکن در کلانتری برای بازخوانی پرونده
-                </span>
-              </div>
-            </div>
+                </header>
 
-            {/* Primary & Cross-Cutting Topics */}
-            <div className="mt-4 space-y-1.5">
-              <div className="text-sm font-extrabold text-slate-900">
-                موضوع اصلی: {trackedCase.title}
-                {trackedCase.caseTypeCode ? ` (${trackedCase.caseTypeCode})` : ''}
-              </div>
-              {trackedCase.relatedCaseTitles && trackedCase.relatedCaseTitles.length > 0 && (
-                <div className="text-xs font-semibold text-blue-800">
-                  موضوعات همراه پرونده: {trackedCase.relatedCaseTitles.join(' ، ')}
-                </div>
-              )}
-              <div className="text-xs text-slate-600">وضعیت فعلی: {trackedCase.stageLabel}</div>
-            </div>
+                {/* Official Routing Block: از / به / موضوع */}
+                <section className="mt-3 border border-slate-400 bg-slate-50/60 px-3.5 py-2 text-[11px] leading-relaxed">
+                  <div className="grid grid-cols-2 gap-x-4 gap-y-1">
+                    <div>
+                      <span className="font-bold text-slate-600">از: </span>
+                      <strong className="font-extrabold text-slate-950">{trackedCase.station}</strong>
+                    </div>
+                    <div>
+                      <span className="font-bold text-slate-600">به: </span>
+                      <strong className="font-extrabold text-[#1E3A8A]">
+                        {referralDestination}
+                      </strong>
+                    </div>
+                    <div className="col-span-2 border-t border-slate-200 pt-1">
+                      <span className="font-bold text-slate-600">موضوع: </span>
+                      <strong className="font-extrabold text-slate-950">
+                        {trackedCase.title}
+                        {trackedCase.relatedCaseTitles && trackedCase.relatedCaseTitles.length > 0
+                          ? ` (به انضمام: ${trackedCase.relatedCaseTitles.join('، ')})`
+                          : ''}
+                      </strong>
+                    </div>
+                  </div>
+                </section>
 
-            {/* Beneficiary & Submitter Info */}
-            {trackedCase.beneficiary && (
-              <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs text-slate-800">
-                <div className="flex items-center gap-1.5 font-extrabold text-slate-900">
-                  <UserCheck className="h-4 w-4 text-emerald-600" />
-                  <span>مشخصات صاحب پرونده (فرد آسیب‌دیده / متقاضی)</span>
-                </div>
-                <div className="mt-2 grid grid-cols-1 gap-1.5 sm:grid-cols-3">
-                  <div>
-                    <span className="text-slate-500">نام: </span>
-                    <strong>{trackedCase.beneficiary.fullName}</strong>
-                  </div>
-                  <div>
-                    <span className="text-slate-500">کد ملی: </span>
-                    <strong className="tabular-nums">
-                      {toPersianDigits(trackedCase.beneficiary.nationalId)}
-                    </strong>
-                  </div>
-                  <div>
-                    <span className="text-slate-500">تاریخ تولد: </span>
-                    <strong className="tabular-nums">
-                      {toPersianDigits(trackedCase.beneficiary.birthDate)}
-                    </strong>
-                  </div>
-                </div>
-                {!trackedCase.beneficiary.isSelf && trackedCase.submitter && (
-                  <div className="mt-2 border-t border-slate-200 pt-2 text-[11px] text-slate-600">
-                    ثبت‌شده به نیابت توسط: <strong>{trackedCase.submitter.fullName}</strong> (شماره
-                    همراه:{' '}
-                    <span className="tabular-nums">
-                      {toPersianDigits(trackedCase.submitter.mobile)}
-                    </span>
-                    )
-                  </div>
-                )}
-              </div>
-            )}
-
-            {/* Linked Certificates & Referrals */}
-            {trackedCase.certificates && trackedCase.certificates.length > 0 && (
-              <div className="mt-4 space-y-2.5 rounded-xl border border-blue-200 bg-blue-50/60 p-3.5">
-                <h3 className="text-xs font-extrabold text-blue-900">
-                  گواهی‌ها، معرفی‌نامه‌ها و فرم‌های مرتبط پرونده
-                </h3>
-                {trackedCase.certificates.map((cert) => (
+                {/* Status Notice if preliminary pending or withdrawn */}
+                {(isPreliminaryPending || isWithdrawn) && (
                   <div
-                    key={cert.id}
-                    className="rounded-lg border border-blue-100 bg-white p-2.5 text-xs"
+                    className={`mt-2.5 border px-3 py-1.5 text-[10px] font-bold ${
+                      isWithdrawn
+                        ? 'border-rose-400 bg-rose-50 text-rose-900'
+                        : 'border-amber-400 bg-amber-50 text-amber-950'
+                    }`}
                   >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <strong className="font-bold text-slate-900">{cert.title}</strong>
-                      <span className="rounded bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700">
-                        {cert.statusLabel}
-                      </span>
-                    </div>
-                    {cert.summaryLines.length > 0 && (
-                      <div className="mt-1.5 space-y-0.5 text-[11px] text-slate-600">
-                        {cert.summaryLines.map((line, lIdx) => (
-                          <div key={lIdx}>
-                            • {line.label}:{' '}
-                            <strong className="text-slate-900">{line.value}</strong>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                    {cert.attachedFileName && (
-                      <div className="mt-1 text-[11px] font-semibold text-blue-700">
-                        فایل پیوست: {cert.attachedFileName}
-                      </div>
-                    )}
+                    {isWithdrawn
+                      ? `وضعیت پرونده: انصراف توسط متقاضی ثبت شده است${
+                          trackedCase.withdrawalReason ? ` (${trackedCase.withdrawalReason})` : ''
+                        }.`
+                      : 'یادآوری اداری: این برگه در وضعیت تایید اولیه است و پس از تایید نهایی کلانتری به یگان مقصد ارسال می‌شود.'}
                   </div>
-                ))}
-              </div>
-            )}
+                )}
 
-            {/* All Filled Sections & Fields */}
-            {trackedCase.filledDetails && trackedCase.filledDetails.length > 0 ? (
-              <div className="mt-4 space-y-3">
-                {trackedCase.filledDetails
-                  .filter(
-                    (sec) =>
-                      !(
-                        trackedCase.certificates &&
-                        trackedCase.certificates.length > 0 &&
-                        sec.section.includes('گواهی‌ها')
-                      )
-                  )
-                  .map((sec, idx) => (
-                    <div key={idx} className="rounded-xl border border-slate-200 p-3.5">
-                      <h3 className="border-b border-slate-100 pb-1.5 text-xs font-extrabold text-blue-800">
-                        {sec.section}
-                      </h3>
-                      <dl className="mt-2 space-y-1.5 text-xs">
-                        {sec.items.map((row, rIdx) => (
-                          <div
-                            key={rIdx}
-                            className="flex flex-col gap-0.5 sm:flex-row sm:justify-between sm:gap-4"
-                          >
-                            <dt className="text-slate-500 sm:w-2/5">{row.label}</dt>
-                            <dd className="tabular-nums font-semibold text-slate-900 sm:w-3/5 sm:text-left">
-                              {row.value}
-                            </dd>
-                          </div>
-                        ))}
-                      </dl>
+                {/* Formal Letter Body */}
+                <section className="mt-3 space-y-1.5 text-[11px] leading-[1.9] text-slate-900">
+                  <div className="font-extrabold text-slate-950">سلام علیکم؛</div>
+                  <p className="text-justify">
+                    با احترام، آقای / خانم{' '}
+                    <strong className="font-extrabold text-slate-950">{citizenName}</strong> فرزند{' '}
+                    <strong className="font-extrabold text-slate-950">{fatherName}</strong> دارای
+                    شماره ملی{' '}
+                    <strong className="tabular-nums font-extrabold text-slate-950">
+                      {nationalId}
+                    </strong>{' '}
+                    با توجه به اطلاعات و مستندات ثبت‌شده در کلانتری مجازی (سپهر)، جهت رسیدگی و اقدام
+                    مقتضی در خصوص{' '}
+                    <strong className="font-extrabold text-slate-950">«{trackedCase.title}»</strong>{' '}
+                    معرفی می‌گردد. خواهشمند است دستور فرمایید اقدامات و بررسی‌های لازم معمول و نتیجه
+                    را به این کلانتری اعلام نمایند.
+                  </p>
+                </section>
+
+                {/* Smart Vehicle & Insurance Inquiry Block (if present) */}
+                {trackedCase.vehicleSmartInfo && (
+                  <section className="mt-3 border border-slate-400">
+                    <div className="border-b border-slate-400 bg-slate-100 px-3 py-1 text-[10px] font-extrabold text-slate-900">
+                      اطلاعات استعلام‌شده از سامانه راهور و بیمه مرکزی
                     </div>
-                  ))}
-              </div>
-            ) : (
-              trackedCase.note && (
-                <div className="mt-4 rounded-xl border border-slate-200 p-3.5 text-xs text-slate-700">
-                  <strong className="font-bold text-slate-900">توضیحات ثبت‌شده: </strong>
-                  {trackedCase.note}
-                </div>
-              )
-            )}
+                    <div className="grid grid-cols-2 divide-x divide-x-reverse divide-slate-300 border-b border-slate-300 text-[9.5px]">
+                      <div className="px-2.5 py-1">
+                        <span className="text-slate-500">وسیله نقلیه: </span>
+                        <strong>
+                          {trackedCase.vehicleSmartInfo.brandModel} ({trackedCase.vehicleSmartInfo.color} ·{' '}
+                          {trackedCase.vehicleSmartInfo.year})
+                        </strong>
+                      </div>
+                      <div className="px-2.5 py-1">
+                        <span className="text-slate-500">پلاک / VIN: </span>
+                        <strong className="tabular-nums">
+                          {trackedCase.vehicleSmartInfo.plateText} · {trackedCase.vehicleSmartInfo.vin}
+                        </strong>
+                      </div>
+                    </div>
+                    <div className="px-2.5 py-1 text-[9.5px] font-bold text-slate-800">
+                      {trackedCase.vehicleSmartInfo.insurance.hasInsurance
+                        ? `بیمه‌نامه معتبر: ${trackedCase.vehicleSmartInfo.insurance.companyName} · شماره ${trackedCase.vehicleSmartInfo.insurance.policyNumber} (اعتبار تا ${trackedCase.vehicleSmartInfo.insurance.expiryDate})`
+                        : 'وضعیت بیمه مرکزی: فاقد بیمه‌نامه معتبر / فعال'}
+                    </div>
+                  </section>
+                )}
 
-            <div className="mt-5 border-t border-dashed border-slate-300 pt-3 text-[11px] text-slate-500">
-              این برگه حاوی تمامی اطلاعات ثبت‌شده و کد QR اختصاصی است. در صورت نیاز به پیگیری یا
-              مراجعه حضوری به کلانتری، نسخه چاپی یا فایل آن را همراه داشته باشید.
+                {/* Unified 2-Column Case Details Table */}
+                {flattenedDetails.length > 0 && (
+                  <section className="mt-3 border border-slate-400">
+                    <div className="border-b border-slate-400 bg-slate-100 px-3 py-1 text-[10px] font-extrabold text-slate-900">
+                      خلاصه اطلاعات و جزئیات ثبت‌شده پرونده
+                    </div>
+                    <div className="-mb-px grid grid-cols-2 text-[9.5px]">
+                      {flattenedDetails.map((row, idx) => (
+                        <div
+                          key={idx}
+                          className={`flex items-baseline justify-between gap-2 border-b border-slate-200 px-2.5 py-1 ${
+                            idx % 2 === 0 ? 'border-l border-slate-200' : ''
+                          }`}
+                        >
+                          <span className="shrink-0 text-slate-500">{row.label}:</span>
+                          <span className="tabular-nums text-left font-bold text-slate-900">
+                            {row.value}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </section>
+                )}
+
+                {/* Attached Certificates Compact Table */}
+                {hasCerts && trackedCase.certificates && (
+                  <section className="mt-3 border border-slate-400">
+                    <div className="border-b border-slate-400 bg-slate-100 px-3 py-1 text-[10px] font-extrabold text-slate-900">
+                      گواهی‌ها و معرفی‌نامه‌های ضمیمه پرونده
+                    </div>
+                    <div className="divide-y divide-slate-200 text-[9.5px]">
+                      {trackedCase.certificates.map((cert) => (
+                        <div
+                          key={cert.id}
+                          className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1"
+                        >
+                          <strong className="font-bold text-slate-950">{cert.title}</strong>
+                          <span className="font-bold text-emerald-800">{cert.statusLabel}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </section>
+                )}
+
+                {/* Instructions & Latest Stage Box */}
+                <section className="mt-3 border border-dashed border-slate-400 bg-slate-50/70 px-3 py-2 text-[10px] text-slate-800">
+                  <strong className="font-extrabold text-slate-950">دستورات و آخرین وضعیت: </strong>
+                  <span>{trackedCase.stageLabel}</span>
+                </section>
+              </div>
+
+              {/* Bottom Official Signature, Verification QR & Document Control Bar */}
+              <footer className="mt-4 pt-2">
+                <div className="grid grid-cols-12 items-end gap-4 border-t-2 border-slate-800 pt-3">
+                  {/* Right Side (RTL): Verification QR Code */}
+                  <div className="col-span-7 flex items-center gap-3">
+                    <div className="shrink-0 border border-slate-400 bg-white p-1 text-center">
+                      {qrDataUrl ? (
+                        <img
+                          src={qrDataUrl}
+                          alt={`کد QR پرونده ${trackedCase.trackingCode}`}
+                          referrerPolicy="no-referrer"
+                          className="h-[58px] w-[58px]"
+                        />
+                      ) : (
+                        <div className="flex h-[58px] w-[58px] items-center justify-center bg-slate-100 text-[9px]">
+                          QR
+                        </div>
+                      )}
+                      <div className="mt-0.5 text-[7.5px] font-bold text-slate-600">
+                        تایید اصالت
+                      </div>
+                    </div>
+                    <div className="space-y-1 text-[9.5px] leading-relaxed text-slate-700">
+                      <div className="font-extrabold text-slate-900">
+                        استعلام برخط اصالت نامه و پیگیری پرونده
+                      </div>
+                      <p>
+                        صحت صدور و وضعیت این پرونده از طریق اسکن کد دوبعدی مقابل یا بارکد دبیرخانه
+                        در کلانتری مجازی (سپهر) قابل بررسی است.
+                      </p>
+                      <div className="tabular-nums text-[9px] font-bold text-slate-800">
+                        شناسه دیجیتال سند: <span dir="ltr">{caseSigId}</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Left Side (RTL - Standard Signatory Zone): Commander Signature */}
+                  <div className="col-span-5 flex flex-col items-center border border-slate-700 bg-slate-50/50 px-3 py-2 text-center">
+                    <div className="text-[10.5px] font-extrabold text-slate-950">
+                      رئیس {trackedCase.station}
+                    </div>
+                    {!isWithdrawn && !isPreliminaryPending ? (
+                      <svg
+                        viewBox="0 0 180 48"
+                        className="my-1 h-10 w-32 text-[#1E3A8A]"
+                        fill="none"
+                        aria-label="امضای دیجیتال رئیس کلانتری"
+                      >
+                        <path
+                          d="M158 30C142 14 128 36 114 26C102 18 98 11 90 24C84 34 74 36 66 24C60 15 50 28 38 30C28 32 22 25 18 28"
+                          stroke="currentColor"
+                          strokeWidth="2.4"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                        />
+                        <path
+                          d="M132 37C106 33 76 35 46 39"
+                          stroke="currentColor"
+                          strokeWidth="1.6"
+                          strokeLinecap="round"
+                          opacity="0.75"
+                        />
+                      </svg>
+                    ) : (
+                      <div className="my-2 h-6 text-[9.5px] font-bold text-slate-500">
+                        {isWithdrawn ? '— ابطال شده —' : '— در انتظار امضا —'}
+                      </div>
+                    )}
+                    <div className="w-full border-t border-slate-300 pt-1 text-[9px] font-extrabold text-emerald-900">
+                      {isWithdrawn
+                        ? 'ابطال به‌دلیل انصراف متقاضی'
+                        : isPreliminaryPending
+                        ? 'در انتظار تایید اولیه کلانتری'
+                        : 'تایید و امضای دیجیتال کلانتری مجازی (سپهر)'}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Official 4-Column A4 Document Control Footer */}
+                <div className="mt-3 grid grid-cols-4 divide-x divide-x-reverse divide-slate-400 border border-slate-800 bg-slate-50 text-center text-[9px] font-bold text-slate-800">
+                  <div className="px-2 py-1">کد مدرک: O-POP-FO-۰۰۲۵-۰۱</div>
+                  <div className="tabular-nums px-2 py-1">تاریخ ثبت: {trackedCase.createdAt}</div>
+                  <div className="tabular-nums px-2 py-1">
+                    چاپ سامانه: {sysDate} · {sysTime}
+                  </div>
+                  <div className="px-2 py-1">صفحه ۱ از ۱ (A4)</div>
+                </div>
+              </footer>
             </div>
           </div>
         </div>
