@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
   Search,
@@ -68,6 +68,7 @@ import {
   Siren,
   X,
   LayoutGrid,
+  AppWindow,
 } from 'lucide-react';
 import {
   SEPEHR_CASES,
@@ -88,12 +89,18 @@ import { CasesViewMode, SepehrCases } from './SepehrCases';
 import { SepehrSocialWork } from './SepehrSocialWork';
 import { SepehrSystemGuide } from './SepehrSystemGuide';
 import { SystemDateTimeBadge } from './SystemDateTimeBadge';
+import { SepehrSimpleHub } from './SepehrSimpleHub';
 import { clearWizardDraft, loadWizardDraft, SepehrWizardDraft } from '../utils/wizardDraft';
+import type { SepehrUiMode } from '../App';
 
 export type SepehrSection = 'home' | 'complaints' | 'services' | 'counseling' | 'cases' | 'guide';
 
 interface SepehrHubProps {
   initialTab?: SepehrSection;
+  uiMode: SepehrUiMode;
+  onToggleUiMode: () => void;
+  onOpenOfficerPortal: () => void;
+  onSectionChange?: (sec: SepehrSection) => void;
   onBackToHome: () => void;
   onStartWizard: (
     caseDef: SepehrCaseDef,
@@ -117,6 +124,7 @@ interface SepehrHubProps {
     certificateId: string,
     survey: CaseSurveyResponse
   ) => void;
+  onRequestTheftInsuranceCertificate?: (caseId: string, companyName: string) => void;
 }
 
 function getSubCaseIconSpec(caseDef: SepehrCaseDef): {
@@ -147,6 +155,8 @@ function getSubCaseIconSpec(caseDef: SepehrCaseDef): {
       return { icon: <Bike className="h-5 w-5" />, badgeCls: 'bg-rose-50 text-rose-700' };
     case 'CR-11': // تأسیسات و اموال عمومی
       return { icon: <Landmark className="h-5 w-5" />, badgeCls: 'bg-rose-50 text-rose-700' };
+    case 'CR-35': // سرقت نافرجام
+      return { icon: <ShieldAlert className="h-5 w-5" />, badgeCls: 'bg-rose-50 text-rose-700' };
 
     // 2. درگیری و آسیب بدنی
     case 'CR-19': // ضرب و جرح
@@ -320,6 +330,10 @@ function getServiceGroupIcon(groupId: string) {
 
 export const SepehrHub: React.FC<SepehrHubProps> = ({
   initialTab = 'home',
+  uiMode,
+  onToggleUiMode,
+  onOpenOfficerPortal,
+  onSectionChange,
   onBackToHome,
   onStartWizard,
   cases,
@@ -332,8 +346,13 @@ export const SepehrHub: React.FC<SepehrHubProps> = ({
   onReplyToQuestion,
   onSubmitCaseSurvey,
   onSubmitCertificateSurvey,
+  onRequestTheftInsuranceCertificate,
 }) => {
   const [section, setSection] = useState<SepehrSection>(initialTab);
+
+  useEffect(() => {
+    onSectionChange?.(section);
+  }, [section, onSectionChange]);
   // Progressive user-friendly drill-down inside "ثبت شکایت":
   // categories -> subgroups (for services) -> subcases (no item opened by default) -> detail (only when clicked)
   const [complaintStage, setComplaintStage] = useState<
@@ -519,6 +538,36 @@ export const SepehrHub: React.FC<SepehrHubProps> = ({
       ? 'افزودن دستی پرونده'
       : null;
 
+  if (uiMode === 'simple') {
+    return (
+      <SepehrSimpleHub
+        section={section}
+        onChangeSection={setSection}
+        casesView={casesView}
+        onChangeCasesView={setCasesView}
+        highlightedCaseId={highlightedCaseId}
+        onChangeHighlightedCaseId={setHighlightedCaseId}
+        onBackToHome={onBackToHome}
+        onToggleUiMode={onToggleUiMode}
+        onOpenOfficerPortal={onOpenOfficerPortal}
+        onStartWizard={onStartWizard}
+        cases={cases}
+        notifications={notifications}
+        onMarkNotificationRead={onMarkNotificationRead}
+        onMarkAllNotificationsRead={onMarkAllNotificationsRead}
+        onAddManualCase={onAddManualCase}
+        onApprovePreliminary={onApprovePreliminary}
+        onWithdrawCase={onWithdrawCase}
+        onReplyToQuestion={onReplyToQuestion}
+        onSubmitCaseSurvey={onSubmitCaseSurvey}
+        onSubmitCertificateSurvey={onSubmitCertificateSurvey}
+        onRequestTheftInsuranceCertificate={onRequestTheftInsuranceCertificate}
+        getSubCaseIconSpec={getSubCaseIconSpec}
+        getServiceGroupIcon={getServiceGroupIcon}
+      />
+    );
+  }
+
   return (
     <div className="flex min-h-screen w-full flex-col bg-[#F5F7FA]">
       {/* Full-Width Sticky Top App Bar: Right = Minimal Home Logo (پلیس من) + Sepehr Brand */}
@@ -561,9 +610,22 @@ export const SepehrHub: React.FC<SepehrHubProps> = ({
             </button>
           </div>
 
-          {/* Top-Left Corner in RTL: Live Date/Time + Notification Bell + راهنمای سامانه Tab */}
+          {/* Top-Left Corner in RTL: Live Date/Time + Version 2 Simple Mobile Layout Icon + Notification Bell + راهنمای سامانه + کارتابل مأمور */}
           <div className="relative flex shrink-0 items-center gap-1.5 sm:gap-2">
             <SystemDateTimeBadge variant="darkHeader" className="hidden md:inline-flex" />
+
+            <button
+              type="button"
+              onClick={() => {
+                setShowNotifications(false);
+                onToggleUiMode();
+              }}
+              aria-label="نسخه ساده و موبایل‌محور (ورژن دوم)"
+              title="نسخه ساده و موبایل‌محور (ورژن دوم)"
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-blue-950/35 text-white ring-1 ring-white/20 transition hover:bg-blue-950/55 active:scale-95 sm:h-10 sm:w-10"
+            >
+              <AppWindow className="h-4.5 w-4.5" />
+            </button>
 
             <button
               type="button"
@@ -599,6 +661,20 @@ export const SepehrHub: React.FC<SepehrHubProps> = ({
               <BookOpenCheck className="h-4 w-4" />
               <span className="hidden sm:inline">راهنمای سامانه</span>
               <span className="sm:hidden">راهنما</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setShowNotifications(false);
+                onOpenOfficerPortal();
+              }}
+              title="ورود به صفحه مأمور کلانتری و یگان مربوطه"
+              className="flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-xl border border-white/25 bg-slate-900/65 px-2.5 py-1.5 text-xs font-extrabold text-white transition hover:bg-slate-900 sm:min-h-[40px] sm:px-3 whitespace-nowrap"
+            >
+              <ShieldCheck className="h-4 w-4" />
+              <span className="hidden sm:inline">کارتابل مأمور</span>
+              <span className="sm:hidden">مأمور</span>
             </button>
 
             {/* In-App Notifications Dropdown */}
@@ -1170,17 +1246,35 @@ export const SepehrHub: React.FC<SepehrHubProps> = ({
                 </div>
               </div>
             ) : complaintStage === 'subcases' ? (
-              /* STAGE 3 (or Stage 2 for the 6 complaint categories): ALL ITEMS AS BOXED ICON CARDS — NONE OPENED BY DEFAULT */
+              /* STAGE 3 (or Stage 2 for the 6 complaint categories): FOCUS-COLLAPSE HEADER WITH GRAYSCALE STRIP */
               <div className="space-y-4">
-                <div className="flex items-center gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs">
-                  <SepehrCategoryLogo categoryId={activeCatId} size="md" />
-                  <div>
-                    <h2 className="text-sm font-extrabold text-slate-900 sm:text-base">
-                      {activeSubGroupObj ? activeSubGroupObj.title : activeCategory.title}
-                    </h2>
-                    <p className="mt-0.5 text-xs text-slate-500">
-                      موضوع دقیق خود را از گزینه‌های زیر انتخاب کنید:
-                    </p>
+                <div className="sepehr-focus-strip">
+                  <div className="sepehr-focus-strip-inner flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+                    <div className="flex min-w-0 items-center gap-3">
+                      <div className="shrink-0 grayscale-[45%] contrast-110">
+                        <SepehrCategoryLogo categoryId={activeCatId} size="md" />
+                      </div>
+                      <div className="min-w-0">
+                        <h2 className="truncate text-sm font-extrabold text-slate-900 sm:text-base">
+                          {activeSubGroupObj ? activeSubGroupObj.title : activeCategory.title}
+                        </h2>
+                        <p className="mt-0.5 text-xs text-slate-500">
+                          سایر دسته‌بندی‌ها برای تمرکز بیشتر جمع شدند · موضوع دقیق خود را انتخاب کنید:
+                        </p>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedCode(null);
+                        setComplaintStage(activeCatId === 'services' ? 'subgroups' : 'categories');
+                      }}
+                      className="inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 text-xs font-bold text-slate-700 transition hover:border-slate-400 hover:bg-slate-50 whitespace-nowrap"
+                    >
+                      <ArrowRight className="h-3.5 w-3.5" />
+                      <span>{activeCatId === 'services' ? 'تغییر بخش' : 'تغییر دسته‌بندی'}</span>
+                    </button>
                   </div>
                 </div>
 
@@ -1433,6 +1527,7 @@ export const SepehrHub: React.FC<SepehrHubProps> = ({
             onReplyToQuestion={onReplyToQuestion}
             onSubmitCaseSurvey={onSubmitCaseSurvey}
             onSubmitCertificateSurvey={onSubmitCertificateSurvey}
+            onRequestTheftInsuranceCertificate={onRequestTheftInsuranceCertificate}
           />
         )}
 

@@ -63,6 +63,16 @@ export const API_ENDPOINTS = {
   SEPEHR_CERT_SURVEY: (caseId: string, certId: string) =>
     `${API_BASE_URL}/sepehr/cases/${caseId}/certificates/${certId}/survey`, // POST
   SEPEHR_NOTIFICATIONS: `${API_BASE_URL}/sepehr/notifications`, // GET
+
+  // ۸. درگاه مأمور کلانتری، احراز نقش پرسنلی (RBAC)، برون‌سپاری و دستیار هوشمند
+  AUTH_OFFICER_PROFILE: `${API_BASE_URL}/auth/officer-profile`, // GET (تشخیص نقش مأمور از روی کد ملی توکن)
+  OFFICER_CASES_QUEUE: `${API_BASE_URL}/officer/cases`, // GET (صف اولویت‌دار پرونده‌های حوزه/یگان)
+  OFFICER_CASE_APPROVE: (caseId: string) => `${API_BASE_URL}/officer/cases/${caseId}/approve`, // POST
+  OFFICER_CASE_RETURN: (caseId: string) => `${API_BASE_URL}/officer/cases/${caseId}/return-question`, // POST
+  OFFICER_CASE_OUTSOURCE: (caseId: string) => `${API_BASE_URL}/officer/cases/${caseId}/outsource`, // POST
+  OFFICER_CASE_ISSUE_CERT: (caseId: string) => `${API_BASE_URL}/officer/cases/${caseId}/issue-certificates`, // POST
+  OFFICER_CASE_CLOSE: (caseId: string) => `${API_BASE_URL}/officer/cases/${caseId}/close`, // POST
+  OFFICER_AI_ASSISTANT: '/api/officer-assistant/chat', // POST (پروکسی سمت سرور جمنای / قابل تعویض با API سازمانی)
 } as const;
 
 export interface RahvarPlateInquiryPayload {
@@ -92,6 +102,7 @@ export interface SabtAhvalVerifyPayload {
   nationalId: string;
   birthDate: string;
   contactPhone?: string;
+  facePhotoBase64?: string;
 }
 
 export interface SabtAhvalVerifyResponse {

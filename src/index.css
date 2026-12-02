@@ -22,6 +22,175 @@
   scrollbar-width: none;
 }
 
+/* Smooth GPU-composited RTL slide transitions for parallel modal wizard */
+@keyframes sepehrModalPop {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes sepehrSlideNext {
+  from {
+    opacity: 0;
+    transform: translateX(-18px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes sepehrSlidePrev {
+  from {
+    opacity: 0;
+    transform: translateX(18px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.sepehr-modal-pop {
+  animation: sepehrModalPop 190ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.sepehr-slide-next {
+  animation: sepehrSlideNext 190ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.sepehr-slide-prev {
+  animation: sepehrSlidePrev 190ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+/* Rotating Google-Pro-inspired Blue-Spectrum Halo around Captain Irani */
+@keyframes sepehrProOrbit {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.sepehr-pro-ring-spin {
+  background: conic-gradient(
+    from 0deg,
+    #1d5bf0 0deg,
+    #38bdf8 60deg,
+    #0284c7 120deg,
+    #60a5fa 185deg,
+    #1e3a8a 250deg,
+    #818cf8 305deg,
+    #1d5bf0 360deg
+  );
+  animation: sepehrProOrbit 3.4s linear infinite;
+}
+
+.sepehr-pro-ring-glow {
+  background: conic-gradient(
+    from 0deg,
+    rgba(29, 91, 240, 0.55),
+    rgba(56, 189, 248, 0.78),
+    rgba(30, 58, 138, 0.45),
+    rgba(96, 165, 250, 0.72),
+    rgba(29, 91, 240, 0.55)
+  );
+  animation: sepehrProOrbit 3.4s linear infinite;
+  filter: blur(7px);
+}
+
+/* Slow, Continuous Seamless Spectrum Ring for Active Lower Case Tabs & Items */
+.sepehr-colorful-ring {
+  background: conic-gradient(
+    from 0deg,
+    #2563eb 0deg,
+    #06b6d4 60deg,
+    #10b981 120deg,
+    #f59e0b 180deg,
+    #ec4899 240deg,
+    #8b5cf6 300deg,
+    #2563eb 360deg
+  );
+  animation: sepehrProOrbit 15s linear infinite;
+  will-change: transform;
+}
+
+.sepehr-colorful-ring-glow {
+  background: conic-gradient(
+    from 0deg,
+    rgba(37, 99, 235, 0.35),
+    rgba(6, 182, 212, 0.38),
+    rgba(16, 185, 129, 0.35),
+    rgba(245, 158, 11, 0.32),
+    rgba(236, 72, 153, 0.34),
+    rgba(139, 92, 246, 0.38),
+    rgba(37, 99, 235, 0.35)
+  );
+  animation: sepehrProOrbit 15s linear infinite;
+  filter: blur(5px);
+  will-change: transform;
+}
+
+/* Smooth GPU-composited slide reveal for collapsible tabs and certificate drawers */
+@keyframes sepehrSlideReveal {
+  from {
+    opacity: 0;
+    transform: translateY(-8px) scale(0.99);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.sepehr-slide-reveal {
+  animation: sepehrSlideReveal 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+/* Focus-Collapse Signature Frame: Grayscale-Spectrum Metallic Border Strip */
+.sepehr-focus-strip {
+  background: linear-gradient(
+    135deg,
+    #1e293b 0%,
+    #64748b 24%,
+    #cbd5e1 48%,
+    #475569 76%,
+    #0f172a 100%
+  );
+  padding: 2px;
+  border-radius: 1rem;
+  box-shadow: 0 6px 18px -6px rgba(15, 23, 42, 0.16);
+}
+
+.sepehr-focus-strip-inner {
+  background: linear-gradient(
+    to left,
+    rgba(248, 250, 252, 0.98),
+    #ffffff 46%,
+    rgba(241, 245, 249, 0.95)
+  );
+  border-radius: calc(1rem - 2px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sepehr-modal-pop,
+  .sepehr-slide-next,
+  .sepehr-slide-prev,
+  .sepehr-pro-ring-spin,
+  .sepehr-pro-ring-glow,
+  .sepehr-colorful-ring,
+  .sepehr-colorful-ring-glow,
+  .sepehr-slide-reveal {
+    animation: none;
+  }
+}
+
 /* Official A4 Sheet Surface (210mm x 297mm proportion = 794px x 1122px at 96dpi) */
 .sepehr-a4-sheet {
   width: 794px;

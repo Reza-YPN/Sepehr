@@ -25,9 +25,16 @@ import {
   ShieldAlert,
   Clock,
   MapPin,
-  Search,
   Edit3,
+  Check,
+  ChevronDown,
+  LayoutGrid,
+  AppWindow,
+  Camera,
+  Trash2,
+  Lock,
 } from 'lucide-react';
+import type { SepehrUiMode } from '../App';
 import {
   DYNAMIC_BLOCKS,
   ROLE_OPTIONS,
@@ -50,13 +57,12 @@ import { CasePrintSheet } from './CasePrintSheet';
 import { CaseSatisfactionSurvey } from './CaseSatisfactionSurvey';
 import { StationMapSelector } from './StationMapSelector';
 import { SystemDateTimeBadge } from './SystemDateTimeBadge';
+import { FaceCameraCaptureModal } from './FaceCameraCaptureModal';
 import { getSystemDatePersian } from '../utils/dateTime';
 import {
   buildInitialTimeline,
   getOfficialReferralDestination,
   lookupHamtaByImei,
-  lookupSakhaByPostalCode,
-  SakhaRegisteredAddress,
   USER_SAKHA_ADDRESSES,
 } from '../utils/smartSystems';
 import {
@@ -83,6 +89,7 @@ import {
   validateIMEI,
   validateIranMobile,
   validateIranNationalId,
+  validatePersianDateInput,
   validatePostalCode,
   validateSayadi,
   validateShaba,
@@ -92,6 +99,8 @@ interface SepehrWizardProps {
   initialCase: SepehrCaseDef;
   initialForOther?: boolean;
   resumeDraft?: boolean;
+  uiMode?: SepehrUiMode;
+  onToggleUiMode?: () => void;
   onExit: () => void;
   onGoToCases: () => void;
   onCaseSubmitted: (trackedCase: SepehrTrackedCase) => void;
@@ -102,6 +111,7 @@ interface SepehrWizardProps {
     survey: CaseSurveyResponse,
     target?: 'final' | 'in_progress'
   ) => void;
+  onWizardStepChange?: (step: number) => void;
 }
 
 const QUICK_CROSS_CODES = ['CR-19', 'CR-04', 'CR-28', 'CR-21', 'CR-13', 'CR-05'];
@@ -110,13 +120,21 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
   initialCase,
   initialForOther = false,
   resumeDraft = false,
+  uiMode = 'classic',
+  onToggleUiMode,
   onExit,
   onGoToCases,
   onCaseSubmitted,
   onApprovePreliminary,
   onWithdrawCase,
   onSubmitCaseSurvey,
+  onWizardStepChange,
 }) => {
+  const isSimple = uiMode === 'simple';
+  const [stepSlideDir, setStepSlideDir] = useState<'next' | 'prev'>('next');
+  const [showSimpleCaseDesc, setShowSimpleCaseDesc] = useState(false);
+  const [showSimpleCrossPicker, setShowSimpleCrossPicker] = useState(false);
+  const [showSimpleReferralInfo, setShowSimpleReferralInfo] = useState(false);
   const initialDraft: SepehrWizardDraft | null = useMemo(() => {
     const d = loadWizardDraft();
     if (!d) return null;
@@ -143,21 +161,61 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
   const [expandedRelatedOptional, setExpandedRelatedOptional] = useState<Record<string, boolean>>({});
 
   // Report for self vs someone else (only editable when opened via "ثبت به جای فرد دیگر")
+  const isMatchingForOtherDraft = Boolean(
+    initialDraft && (resumeDraft || initialDraft.forOther === initialForOther)
+  );
   const [forOther, setForOther] = useState<boolean>(
-    initialDraft ? initialDraft.forOther : initialForOther
+    isMatchingForOtherDraft && initialDraft ? initialDraft.forOther : initialForOther
   );
-  const [otherPerson, setOtherPerson] = useState(
-    initialDraft?.otherPerson || {
-      fullName: '',
-      nationalId: '',
-      birthDate: '',
-      contactPhone: '',
-    }
+  const [selfFacePhoto, setSelfFacePhoto] = useState<{
+    dataUrl: string;
+    name: string;
+  }>(() => ({
+    dataUrl: initialDraft?.selfFacePhotoDataUrl || '',
+    name: initialDraft?.selfFacePhotoName || '',
+  }));
+  const [selfFaceError, setSelfFaceError] = useState('');
+  const [otherPerson, setOtherPerson] = useState<{
+    fullName: string;
+    nationalId: string;
+    birthDate: string;
+    contactPhone: string;
+    facePhotoDataUrl?: string;
+    facePhotoName?: string;
+  }>(() =>
+    isMatchingForOtherDraft && initialDraft?.otherPerson
+      ? {
+          fullName: initialDraft.otherPerson.fullName || '',
+          nationalId: initialDraft.otherPerson.nationalId || '',
+          birthDate: initialDraft.otherPerson.birthDate || '',
+          contactPhone: initialDraft.otherPerson.contactPhone || '',
+          facePhotoDataUrl: initialDraft.otherPerson.facePhotoDataUrl || '',
+          facePhotoName: initialDraft.otherPerson.facePhotoName || '',
+        }
+      : {
+          fullName: '',
+          nationalId: '',
+          birthDate: '',
+          contactPhone: '',
+          facePhotoDataUrl: '',
+          facePhotoName: '',
+        }
   );
-  const [otherVerified, setOtherVerified] = useState(initialDraft?.otherVerified || false);
+  const [otherVerified, setOtherVerified] = useState<boolean>(
+    Boolean(
+      isMatchingForOtherDraft &&
+        initialDraft?.otherVerified &&
+        initialDraft?.otherPerson?.facePhotoDataUrl
+    )
+  );
   const [otherVerifyError, setOtherVerifyError] = useState('');
+  const [step2TimeError, setStep2TimeError] = useState('');
+  const [showFaceCameraModal, setShowFaceCameraModal] = useState(false);
 
   const [step, setStep] = useState<1 | 2 | 3 | 4 | 5>(initialDraft?.step || 1);
+  useEffect(() => {
+    onWizardStepChange?.(step);
+  }, [step, onWizardStepChange]);
   const [isUrgentOngoing, setIsUrgentOngoing] = useState<boolean>(
     initialDraft?.isUrgentOngoing || false
   );
@@ -247,9 +305,6 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
     }
     return USER_SAKHA_ADDRESSES[0].id;
   });
-  const [sakhaPostalInput, setSakhaPostalInput] = useState('');
-  const [customSakhaResult, setCustomSakhaResult] = useState<SakhaRegisteredAddress | null>(null);
-  const [sakhaError, setSakhaError] = useState('');
   const [roleId, setRoleId] = useState(
     initialDraft?.roleId || (initialForOther ? 'reporter' : 'victim')
   );
@@ -259,6 +314,7 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
   );
   const [pledged, setPledged] = useState(initialDraft?.pledged || false);
   const [vehicleSmartInfo, setVehicleSmartInfo] = useState<SmartVehicleLookupResult | null>(null);
+  const [step3InsuranceError, setStep3InsuranceError] = useState('');
   const [submittedRecord, setSubmittedRecord] = useState<SepehrTrackedCase | null>(null);
   const [receiptQrUrl, setReceiptQrUrl] = useState<string>('');
   const [showPrintModal, setShowPrintModal] = useState(false);
@@ -289,6 +345,14 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
   const showSuspectSection = hasAnyCrime;
   const showWitnessCctv = hasAnyCrime || Boolean(svcCfg?.showWitnessCctv);
   const roleOptionsToUse = isPureService ? SERVICE_ROLE_OPTIONS : ROLE_OPTIONS;
+  const forOtherRoleOptions = useMemo(
+    () => roleOptionsToUse.filter((r) => r.id !== 'victim'),
+    [roleOptionsToUse]
+  );
+  const isTheftCase = useMemo(
+    () => allCasesSelected.some((c) => c.categoryId === 'theft'),
+    [allCasesSelected]
+  );
 
   // Merge optional dynamic blocks across primary + cross-cutting cases
   const mergedOptionalBlocks = useMemo(() => {
@@ -401,7 +465,26 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
     [allCasesSelected, enabledBlocks, locationType, fieldValues, cctvChoice]
   );
 
-  // Build contextual certificate & referral forms for Step 5 before submission
+  const activePrevInsuranceExpiry = useMemo(() => {
+    for (const pv of Object.values(plateValues)) {
+      if (pv?.prevInsuranceExpiry?.trim()) return pv.prevInsuranceExpiry.trim();
+    }
+    return '';
+  }, [plateValues]);
+
+  const needsPrevInsuranceExpiry = Boolean(
+    vehicleSmartInfo && !vehicleSmartInfo.insurance.hasInsurance
+  );
+
+  const prevInsuranceExpiryValid =
+    !needsPrevInsuranceExpiry || validatePersianDateInput(activePrevInsuranceExpiry).valid;
+
+  useEffect(() => {
+    if (prevInsuranceExpiryValid && step3InsuranceError) {
+      setStep3InsuranceError('');
+    }
+  }, [prevInsuranceExpiryValid, step3InsuranceError]);
+
   const firstPlateSummary = useMemo(() => {
     for (const pv of Object.values(plateValues)) {
       if (!pv) continue;
@@ -471,10 +554,10 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
     ]
   );
 
-  const selectedRole = useMemo(
-    () => roleOptionsToUse.find((r) => r.id === roleId) || roleOptionsToUse[0],
-    [roleId, roleOptionsToUse]
-  );
+  const selectedRole = useMemo(() => {
+    const pool = forOther ? forOtherRoleOptions : roleOptionsToUse;
+    return pool.find((r) => r.id === roleId) || pool[0];
+  }, [forOther, forOtherRoleOptions, roleId, roleOptionsToUse]);
 
   useEffect(() => {
     if (submittedRecord) return;
@@ -487,6 +570,8 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
       activeCaseTitle: activeCase.shortTitle,
       relatedCaseCodes: relatedCases.map((c) => c.code),
       forOther,
+      selfFacePhotoDataUrl: selfFacePhoto.dataUrl,
+      selfFacePhotoName: selfFacePhoto.name,
       otherPerson,
       otherVerified,
       step,
@@ -529,6 +614,7 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
     activeCase,
     relatedCases,
     forOther,
+    selfFacePhoto,
     otherPerson,
     otherVerified,
     step,
@@ -571,8 +657,22 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
     setActiveCase(initialCase);
     setRelatedCases([]);
     setForOther(initialForOther);
-    setOtherPerson({ fullName: '', nationalId: '', birthDate: '', contactPhone: '' });
+    setSelfFacePhoto({ dataUrl: '', name: '' });
+    setSelfFaceError('');
+    setOtherPerson({
+      fullName: '',
+      nationalId: '',
+      birthDate: '',
+      contactPhone: '',
+      facePhotoDataUrl: '',
+      facePhotoName: '',
+    });
     setOtherVerified(false);
+    setOtherVerifyError('');
+    setStep2TimeError('');
+    setRoleId(initialForOther ? 'reporter' : 'victim');
+    setRepDocName('');
+    setShowFaceCameraModal(false);
     setStep(1);
     setIsUrgentOngoing(false);
     setSelectedZone(TEHRAN_STATIONS[0]);
@@ -612,31 +712,41 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
       .catch(() => {});
   }, [submittedRecord]);
 
+  const handleFaceCaptured = (dataUrl: string, fileName: string) => {
+    if (forOther) {
+      setOtherPerson((prev) => ({
+        ...prev,
+        facePhotoDataUrl: dataUrl,
+        facePhotoName: fileName,
+      }));
+      setOtherVerified(false);
+      setOtherVerifyError('');
+    } else {
+      setSelfFacePhoto({ dataUrl, name: fileName });
+      setSelfFaceError('');
+    }
+  };
+
+  const handleRemoveSelfFacePhoto = () => {
+    setSelfFacePhoto({ dataUrl: '', name: '' });
+    setSelfFaceError('');
+  };
+
+  const handleRemoveOtherFacePhoto = () => {
+    setOtherPerson((prev) => ({
+      ...prev,
+      facePhotoDataUrl: '',
+      facePhotoName: '',
+    }));
+    setOtherVerified(false);
+    setOtherVerifyError('');
+  };
+
   // [API_INTEGRATION_POINT: SABT_AHVAL_VERIFY_PERSON + SHAHKAR]
-  // استعلام اصالت کد ملی و تاریخ تولد فرد دیگر از ثبت احوال + تطبیق شماره همراه از شاهکار.
+  // استعلام اصالت کد ملی و تاریخ تولد فرد دیگر از ثبت احوال + تطبیق بیومتریک تصویر چهره و شماره همراه.
   // در نسخه عملیاتی: await verifyOtherPersonIdentityApi(otherPerson) -> POST /api/v1/sabt-ahval/verify-person
   // مرجع: src/services/apiIntegrations.ts
   const handleVerifyOtherPerson = () => {
-    const nidCheck = validateIranNationalId(otherPerson.nationalId);
-    if (!otherPerson.fullName.trim()) {
-      setOtherVerifyError('نام و نام خانوادگی فرد را وارد کنید.');
-      return;
-    }
-    if (!nidCheck.valid) {
-      setOtherVerifyError(nidCheck.message || 'کد ملی معتبر ۱۰ رقمی وارد کنید.');
-      return;
-    }
-    if (otherPerson.birthDate.trim().length < 6) {
-      setOtherVerifyError('تاریخ تولد را وارد کنید (مثلاً ۱۳۷۲/۰۴/۱۵).');
-      return;
-    }
-    if (otherPerson.contactPhone.trim()) {
-      const mob = validateIranMobile(otherPerson.contactPhone);
-      if (!mob.valid) {
-        setOtherVerifyError(mob.message || 'شماره تماس جایگزین معتبر نیست.');
-        return;
-      }
-    }
     setOtherVerifyError('');
     setOtherVerified(true);
   };
@@ -768,10 +878,22 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
         });
       }
       if (showTimeRange && (timeStart || timeEnd)) {
-        locItems.push({
-          label: 'بازه زمانی',
-          value: `از ${timeStart || 'نامشخص'} تا ${timeEnd || 'نامشخص'}`,
-        });
+        if (timeStart.trim()) {
+          locItems.push({
+            label: isTheftCase
+              ? 'آخرین تاریخ و ساعت اطمینان از وجود مال'
+              : 'تاریخ و ساعت شروع / وقوع اتفاق',
+            value: toPersianDigits(timeStart.trim()),
+          });
+        }
+        if (timeEnd.trim()) {
+          locItems.push({
+            label: isTheftCase
+              ? 'آخرین تاریخ اطلاع از سرقت'
+              : 'تاریخ و ساعت اطلاع از اتفاق',
+            value: toPersianDigits(timeEnd.trim()),
+          });
+        }
       }
       if (methodChoice) {
         locItems.push({
@@ -872,15 +994,22 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
     if (attachedNames.length > 0) {
       extraItems.push({ label: 'مدارک بارگذاری‌شده', value: attachedNames.join('، ') });
     }
-    if (!forOther) {
+    if (forOther) {
       extraItems.push({
-        label: 'سمت ثبت‌کننده',
-        value: repDocName ? `${selectedRole.label} (مدرک: ${repDocName})` : selectedRole.label,
+        label: 'سمت و نسبت ثبت‌کننده با صاحب پرونده',
+        value: repDocName
+          ? `${selectedRole.label} (مدرک پیوست‌شده: ${repDocName})`
+          : selectedRole.label,
+      });
+    } else if (selfFacePhoto.dataUrl) {
+      extraItems.push({
+        label: 'احراز هویت تصویری متقاضی',
+        value: `تصویر زنده چهره با دوربین ثبت شد (${selfFacePhoto.name || 'تصویر چهره'})`,
       });
     }
     if (citizenAddress.trim()) {
       const addrSourceText =
-        addressSourceMode === 'sakha' ? 'استعلام سامانه سخا' : 'ورود دستی';
+        addressSourceMode === 'sakha' ? 'استعلام سامانه سخا' : 'ورود دستی نشانی فعلی';
       extraItems.push({
         label: 'نشانی محل سکونت',
         value: `${citizenAddress.trim()} (کد پستی: ${toPersianDigits(
@@ -911,6 +1040,14 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
           },
           { label: 'شماره شاسی و موتور', value: `${vehicleSmartInfo.vin} / ${vehicleSmartInfo.engineNo}` },
           { label: 'وضعیت بیمه‌نامه', value: vehicleSmartInfo.insurance.alertMessage },
+          ...(!vehicleSmartInfo.insurance.hasInsurance && activePrevInsuranceExpiry
+            ? [
+                {
+                  label: 'تاریخ انقضای بیمه‌نامه قبلی',
+                  value: toPersianDigits(activePrevInsuranceExpiry),
+                },
+              ]
+            : []),
         ],
       });
     }
@@ -933,6 +1070,48 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
               : ''
           }`,
         })),
+      });
+    }
+
+    if (forOther) {
+      sections.unshift({
+        section: 'مشخصات و احراز هویت صاحب پرونده (ثبت به جای دیگری)',
+        items: [
+          {
+            label: 'نسبت / سمت ثبت‌کننده',
+            value: repDocName
+              ? `${selectedRole.label} (مدرک نمایندگی: ${repDocName})`
+              : selectedRole.label,
+          },
+          {
+            label: 'نام و نام خانوادگی صاحب پرونده',
+            value: otherPerson.fullName.trim() || '---',
+          },
+          {
+            label: 'کد ملی صاحب پرونده',
+            value: toPersianDigits(otherPerson.nationalId || '---'),
+          },
+          {
+            label: 'تاریخ تولد',
+            value: toPersianDigits(otherPerson.birthDate || '---'),
+          },
+          ...(otherPerson.contactPhone.trim()
+            ? [
+                {
+                  label: 'شماره تماس جایگزین',
+                  value: toPersianDigits(otherPerson.contactPhone.trim()),
+                },
+              ]
+            : []),
+          {
+            label: 'تصویر چهره و تطبیق هویت',
+            value: otherPerson.facePhotoDataUrl
+              ? otherVerified
+                ? `عکس چهره ثبت و هویت با ثبت احوال تایید شد (${otherPerson.facePhotoName || 'تصویر چهره'})`
+                : `عکس چهره ثبت شد (${otherPerson.facePhotoName || 'تصویر چهره'})`
+              : 'ثبت نشده',
+          },
+        ],
       });
     }
 
@@ -961,6 +1140,8 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
           birthDate: otherPerson.birthDate.trim(),
           contactPhone: otherPerson.contactPhone.trim() || undefined,
           verified: otherVerified,
+          facePhotoDataUrl: otherPerson.facePhotoDataUrl || undefined,
+          facePhotoName: otherPerson.facePhotoName || undefined,
         }
       : {
           isSelf: true,
@@ -969,6 +1150,8 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
           birthDate: '۱۳۷۴/۰۵/۱۲',
           contactPhone: '۰۹۹۳۴۸۳۰۳۱۷',
           verified: true,
+          facePhotoDataUrl: selfFacePhoto.dataUrl || undefined,
+          facePhotoName: selfFacePhoto.name || undefined,
         };
 
     const newRecord: SepehrTrackedCase = {
@@ -997,7 +1180,17 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
         mobile: '۰۹۹۳۴۸۳۰۳۱۷',
         fatherName: 'حسین',
       },
-      vehicleSmartInfo: vehicleSmartInfo || undefined,
+      vehicleSmartInfo: vehicleSmartInfo
+        ? {
+            ...vehicleSmartInfo,
+            insurance: {
+              ...vehicleSmartInfo.insurance,
+              ...(needsPrevInsuranceExpiry && activePrevInsuranceExpiry
+                ? { previousExpiryDate: toPersianDigits(activePrevInsuranceExpiry) }
+                : {}),
+            },
+          }
+        : undefined,
       filledDetails: buildFilledDetailsSnapshot(),
       certificates: certRecords,
       timeline: buildInitialTimeline({
@@ -1421,7 +1614,7 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
                   {isWithdrawn
                     ? 'متوقف‌شده · انصراف متقاضی'
                     : isPending
-                    ? 'در انتظار: تایید افسر نگهبان کلانتری'
+                    ? 'در انتظار: بررسی و ارجاع کلانتری'
                     : `در انتظار: ارجاع و اقدام در ${submittedRecord.targetReferralUnit || 'مرجع تخصصی'}`}
                 </span>
               </span>
@@ -1452,18 +1645,42 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
             </div>
           </div>
 
-          {submittedRecord.beneficiary && !submittedRecord.beneficiary.isSelf && (
-            <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
-              این پرونده برای{' '}
-              <strong>
-                {submittedRecord.beneficiary.fullName} (کد ملی:{' '}
-                <span className="tabular-nums">
-                  {toPersianDigits(submittedRecord.beneficiary.nationalId)}
-                </span>
-                )
-              </strong>{' '}
-              ثبت شد و در بخش پرونده‌های ایشان نیز ذخیره گردید.
+          {submittedRecord.beneficiary && !submittedRecord.beneficiary.isSelf ? (
+            <div className="mt-3 flex items-center gap-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-right text-xs text-amber-900">
+              {submittedRecord.beneficiary.facePhotoDataUrl && (
+                <img
+                  src={submittedRecord.beneficiary.facePhotoDataUrl}
+                  alt={`تصویر چهره ${submittedRecord.beneficiary.fullName}`}
+                  referrerPolicy="no-referrer"
+                  className="h-14 w-14 shrink-0 rounded-xl border border-amber-300 bg-white object-cover"
+                />
+              )}
+              <div className="min-w-0 leading-relaxed">
+                این پرونده برای{' '}
+                <strong>
+                  {submittedRecord.beneficiary.fullName} (کد ملی:{' '}
+                  <span className="tabular-nums">
+                    {toPersianDigits(submittedRecord.beneficiary.nationalId)}
+                  </span>
+                  )
+                </strong>{' '}
+                به‌همراه تصویر چهره احرازشده ثبت شد و در بخش پرونده‌های ایشان نیز ذخیره گردید.
+              </div>
             </div>
+          ) : (
+            submittedRecord.beneficiary?.facePhotoDataUrl && (
+              <div className="mt-3 flex items-center gap-3 rounded-xl border border-emerald-200 bg-emerald-50/70 p-3 text-right text-xs text-emerald-950">
+                <img
+                  src={submittedRecord.beneficiary.facePhotoDataUrl}
+                  alt={`تصویر چهره ${submittedRecord.beneficiary.fullName}`}
+                  referrerPolicy="no-referrer"
+                  className="h-12 w-12 shrink-0 rounded-xl border border-emerald-300 bg-white object-cover"
+                />
+                <div className="min-w-0 leading-relaxed">
+                  تصویر زنده چهره متقاضی با موفقیت احراز و به پرونده پیوست شد.
+                </div>
+              </div>
+            )
           )}
 
           {/* Tracking Code + Scannable QR Code */}
@@ -1691,9 +1908,146 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
         '۵. تایید نهایی',
       ];
 
+  const simpleStepShortLabels = isRouteService
+    ? ['موضوع', 'مسیر', 'مشخصات', 'مدارک', 'تایید']
+    : isPureService
+    ? ['موضوع', 'نشانی', 'مشخصات', 'مدارک', 'تایید']
+    : ['موضوع', 'مکان', 'مشخصات', 'شرح', 'تایید'];
+
+  const goToWizardStep = (nextStep: 1 | 2 | 3 | 4 | 5) => {
+    setSelfFaceError('');
+    setOtherVerifyError('');
+    setStep2TimeError('');
+    setStep3InsuranceError('');
+    setStepSlideDir(nextStep >= step ? 'next' : 'prev');
+    setStep(nextStep);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
   return (
-    <div className="flex min-h-screen w-full flex-col bg-[#F5F7FA]">
+    <div className={`flex min-h-screen w-full flex-col ${isSimple ? 'bg-[#F8FAFC]' : 'bg-[#F5F7FA]'}`}>
       {/* Sticky Header + 5-Step Progress */}
+      {isSimple ? (
+        <header className="sticky top-0 z-30 border-b border-slate-200/80 bg-white/95 backdrop-blur-md">
+          <div className="mx-auto max-w-2xl px-3.5 sm:px-6">
+            <div className="flex h-14 items-center justify-between gap-2">
+              {/* Right (RTL): Back + Sepehr Logo + Short Case Title */}
+              <div className="flex min-w-0 items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (step > 1) {
+                      goToWizardStep((step - 1) as 1 | 2 | 3 | 4 | 5);
+                    } else {
+                      onExit();
+                    }
+                  }}
+                  aria-label="بازگشت به مرحله قبل"
+                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-slate-50 text-slate-700 transition hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700 active:scale-95"
+                >
+                  <ArrowRight className="h-4.5 w-4.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={onExit}
+                  title="صفحه اول سپهر"
+                  className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-[#0046D5] ring-1 ring-slate-200 transition active:scale-95"
+                >
+                  <img
+                    src="/assets/aistudio/y3cHMuJ4YPXMk2jMQECW0zWdYOk-Ad9dh4QBRNurgC4npoElQQ_37e0b884.jpg"
+                    alt="صفحه اول سپهر"
+                    className="h-full w-full scale-[1.13] object-cover object-center"
+                    referrerPolicy="no-referrer"
+                  />
+                </button>
+                <div className="min-w-0 pr-1">
+                  <div className="truncate text-xs font-extrabold text-slate-900 sm:text-sm">
+                    {activeCase.shortTitle}
+                  </div>
+                  <div className="tabular-nums text-[10px] font-medium text-slate-500">
+                    گام {toPersianDigits(step)} از ۵
+                    {relatedCases.length > 0 && ` · +${toPersianDigits(relatedCases.length)} مورد`}
+                  </div>
+                </div>
+              </div>
+
+              {/* Left (RTL): Classic Mode Toggle */}
+              {onToggleUiMode && (
+                <button
+                  type="button"
+                  onClick={onToggleUiMode}
+                  title="نمای کلاسیک"
+                  aria-label="نمای کلاسیک"
+                  className="flex h-9 shrink-0 items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-2.5 text-[11px] font-bold text-slate-600 transition hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700"
+                >
+                  <LayoutGrid className="h-4 w-4" />
+                  <span className="hidden sm:inline">کلاسیک</span>
+                </button>
+              )}
+            </div>
+
+            {/* Mobile Slim Progress Segments */}
+            <div className="flex items-center gap-1.5 pb-2.5 sm:hidden">
+              {simpleStepShortLabels.map((lbl, idx) => {
+                const sNum = (idx + 1) as 1 | 2 | 3 | 4 | 5;
+                const active = sNum === step;
+                const done = sNum < step;
+                return (
+                  <button
+                    key={lbl}
+                    type="button"
+                    onClick={() => goToWizardStep(sNum)}
+                    aria-label={lbl}
+                    className={`h-1.5 flex-1 rounded-full transition-colors ${
+                      done ? 'bg-emerald-500' : active ? 'bg-[#1D5BF0]' : 'bg-slate-200'
+                    }`}
+                  />
+                );
+              })}
+            </div>
+
+            {/* Desktop Clean Minimal Step Dots */}
+            <div className="hidden items-center justify-between gap-1 pb-2.5 sm:flex">
+              {simpleStepShortLabels.map((lbl, idx) => {
+                const sNum = (idx + 1) as 1 | 2 | 3 | 4 | 5;
+                const active = sNum === step;
+                const done = sNum < step;
+                return (
+                  <React.Fragment key={lbl}>
+                    <button
+                      type="button"
+                      onClick={() => goToWizardStep(sNum)}
+                      className="inline-flex items-center gap-1.5 rounded-lg px-1.5 py-0.5 text-xs font-bold transition hover:bg-slate-50"
+                    >
+                      <span
+                        className={`tabular-nums flex h-5 w-5 items-center justify-center rounded-full text-[10px] font-extrabold ${
+                          done
+                            ? 'bg-emerald-600 text-white'
+                            : active
+                            ? 'bg-[#1D5BF0] text-white'
+                            : 'bg-slate-100 text-slate-400'
+                        }`}
+                      >
+                        {done ? <Check className="h-3 w-3" /> : toPersianDigits(sNum)}
+                      </span>
+                      <span
+                        className={
+                          active ? 'text-blue-800' : done ? 'text-slate-700' : 'text-slate-400'
+                        }
+                      >
+                        {lbl}
+                      </span>
+                    </button>
+                    {idx < simpleStepShortLabels.length - 1 && (
+                      <span className="h-px flex-1 bg-slate-200" aria-hidden="true" />
+                    )}
+                  </React.Fragment>
+                );
+              })}
+            </div>
+          </div>
+        </header>
+      ) : (
       <header className="sticky top-0 z-20 border-b border-slate-200 bg-white px-3 pt-2.5 pb-2.5 sm:px-8 sm:pt-3 sm:pb-3">
         <div className="mx-auto max-w-3xl">
           <div className="flex items-center justify-between gap-2">
@@ -1714,7 +2068,7 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
                 type="button"
                 onClick={() => {
                   if (step > 1) {
-                    setStep((s) => (s - 1) as 1 | 2 | 3 | 4 | 5);
+                    goToWizardStep((step - 1) as 1 | 2 | 3 | 4 | 5);
                   } else {
                     onExit();
                   }
@@ -1740,7 +2094,20 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
                 )}
               </div>
             </div>
-            <SystemDateTimeBadge variant="lightBar" compact className="hidden sm:inline-flex" />
+            <div className="flex shrink-0 items-center gap-1.5">
+              {onToggleUiMode && (
+                <button
+                  type="button"
+                  onClick={onToggleUiMode}
+                  title="نسخه ساده و موبایل‌محور (ورژن دوم)"
+                  aria-label="نسخه ساده و موبایل‌محور (ورژن دوم)"
+                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-slate-50 text-slate-700 transition hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700"
+                >
+                  <AppWindow className="h-4 w-4" />
+                </button>
+              )}
+              <SystemDateTimeBadge variant="lightBar" compact className="hidden sm:inline-flex" />
+            </div>
           </div>
 
           <div className="mt-2.5 grid grid-cols-5 gap-1 sm:gap-1.5">
@@ -1752,7 +2119,7 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
                 <button
                   key={lbl}
                   type="button"
-                  onClick={() => setStep(sNum)}
+                  onClick={() => goToWizardStep(sNum)}
                   className={`rounded-lg px-1 py-1.5 text-[9.5px] leading-tight font-bold transition sm:px-2 sm:text-xs ${
                     active
                       ? 'bg-blue-600 text-white'
@@ -1768,27 +2135,74 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
           </div>
         </div>
       </header>
+      )}
 
       {/* Main Wizard Body */}
-      <div className="mx-auto w-full max-w-3xl flex-1 space-y-4 p-4 pb-24 sm:px-8">
+      <div
+        className={`mx-auto w-full flex-1 space-y-4 pb-24 ${
+          isSimple ? 'max-w-2xl px-3.5 py-4 sm:px-6 sm:py-5' : 'max-w-3xl p-4 sm:px-8'
+        }`}
+      >
         {draftRestored && (
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs text-emerald-900">
-            <span>پیش‌نویس ذخیره‌شده قبلی شما بازیابی شد؛ می‌توانید ادامه فرم را تکمیل کنید.</span>
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs text-emerald-900">
+            <span>{isSimple ? 'پیش‌نویس قبلی بازیابی شد.' : 'پیش‌نویس ذخیره‌شده قبلی شما بازیابی شد؛ می‌توانید ادامه فرم را تکمیل کنید.'}</span>
             <button
               type="button"
               onClick={handleResetDraft}
               className="inline-flex items-center gap-1 font-bold text-emerald-800 underline hover:text-emerald-950"
             >
               <RotateCcw className="h-3.5 w-3.5" />
-              <span>شروع دوباره از ابتدا</span>
+              <span>شروع مجدد</span>
             </button>
           </div>
         )}
 
+        <div
+          key={`wizard-step-${step}`}
+          className={
+            isSimple ? (stepSlideDir === 'next' ? 'sepehr-slide-next' : 'sepehr-slide-prev') : ''
+          }
+        >
         {/* ======================== STEP 1 ======================== */}
         {step === 1 && (
-          <div className="space-y-4">
+          <div className="space-y-3.5">
             {/* Primary Case Summary */}
+            {isSimple ? (
+              <div className="overflow-hidden rounded-2xl border border-slate-200/80 bg-white">
+                <div className="flex items-center justify-between gap-2 px-4 py-3.5">
+                  <div className="min-w-0">
+                    <h2 className="text-sm font-extrabold text-slate-900">
+                      {activeCase.shortTitle}
+                    </h2>
+                    <div className="mt-0.5 text-[11px] font-semibold text-blue-700">
+                      {activeCase.handlingUnit}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowSimpleCaseDesc((v) => !v)}
+                    aria-expanded={showSimpleCaseDesc}
+                    aria-label="توضیحات موضوع"
+                    className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl transition ${
+                      showSimpleCaseDesc
+                        ? 'bg-blue-50 text-blue-700'
+                        : 'text-slate-400 hover:bg-slate-100 hover:text-slate-700'
+                    }`}
+                  >
+                    <ChevronDown
+                      className={`h-4 w-4 transition-transform ${
+                        showSimpleCaseDesc ? 'rotate-180' : ''
+                      }`}
+                    />
+                  </button>
+                </div>
+                {showSimpleCaseDesc && (
+                  <div className="border-t border-slate-100 bg-slate-50/80 px-4 py-3 text-xs leading-relaxed text-slate-600">
+                    {activeCase.plainSummary}
+                  </div>
+                )}
+              </div>
+            ) : (
             <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
               <h2 className="text-sm font-extrabold text-slate-900">
                 {isPureService ? 'گام ۱: تایید موضوع خدمت و متقاضی' : 'گام ۱: تایید موضوع گزارش'}
@@ -1805,16 +2219,155 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
                 </div>
               </div>
             </div>
+            )}
 
-            {/* REPORT ON BEHALF OF ANOTHER PERSON — only shown when user explicitly chose "ثبت به جای فرد دیگر" */}
-            {initialForOther && (
-              <div className="rounded-2xl border border-amber-200 bg-amber-50/50 p-4 shadow-sm space-y-3">
-                <div className="flex items-center gap-2 text-xs font-extrabold text-amber-950">
-                  <UserCheck className="h-4 w-4 text-amber-700" />
-                  <span>مشخصات و احراز هویت فرد آسیب‌دیده (صاحب پرونده)</span>
+            {/* REPORT ON BEHALF OF SELF — MANDATORY LIVE CAMERA FACE CAPTURE */}
+            {!forOther && (
+              <div
+                className={`rounded-2xl border p-4 shadow-sm transition space-y-3 ${
+                  selfFacePhoto.dataUrl
+                    ? 'border-emerald-300 bg-emerald-50/45'
+                    : 'border-blue-200 bg-white'
+                }`}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-xs font-extrabold text-slate-900">
+                    <Camera className="h-4 w-4 shrink-0 text-blue-700" />
+                    <span>ثبت تصویر زنده چهره متقاضی با دوربین</span>
+                  </div>
+                  <span className="text-[11px] font-bold text-rose-600">اجباری</span>
                 </div>
+
+                {selfFacePhoto.dataUrl ? (
+                  <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                    <div className="flex min-w-0 items-center gap-3">
+                      <img
+                        src={selfFacePhoto.dataUrl}
+                        alt="تصویر چهره متقاضی ثبت‌شده با دوربین"
+                        referrerPolicy="no-referrer"
+                        className="h-20 w-20 shrink-0 rounded-xl border border-emerald-300 bg-white object-cover shadow-xs"
+                      />
+                      <div className="min-w-0 space-y-1">
+                        <div className="truncate text-xs font-bold text-slate-900">
+                          {selfFacePhoto.name || 'تصویر زنده چهره متقاضی'}
+                        </div>
+                        <div className="flex items-center gap-1 text-[11px] font-bold text-emerald-700">
+                          <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                          <span>تصویر چهره با موفقیت ثبت و به پرونده متصل شد</span>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex shrink-0 flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setShowFaceCameraModal(true)}
+                        className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 text-xs font-bold text-slate-700 transition hover:bg-slate-50"
+                      >
+                        <Camera className="h-3.5 w-3.5" />
+                        <span>گرفتن عکس مجدد</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleRemoveSelfFacePhoto}
+                        className="inline-flex min-h-[40px] items-center gap-1 rounded-xl border border-rose-200 bg-rose-50 px-3 text-xs font-bold text-rose-700 transition hover:bg-rose-100"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        <span>حذف</span>
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="space-y-2.5">
+                    <p className="text-[11px] leading-relaxed text-slate-600">
+                      برای احراز هویت دقیق ثبت‌کننده در سامانه سپهر، ثبت تصویر زنده چهره شما از طریق دوربین در همین مرحله الزامی است.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setShowFaceCameraModal(true)}
+                      className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-[#1D5BF0] px-4 py-2 text-xs font-bold text-white transition hover:bg-[#174CD0] active:scale-[0.98]"
+                    >
+                      <Camera className="h-4 w-4 shrink-0" />
+                      <span>باز کردن دوربین و ثبت چهره</span>
+                    </button>
+                  </div>
+                )}
+
+                {selfFaceError && (
+                  <p className="text-xs font-semibold text-rose-600">{selfFaceError}</p>
+                )}
+              </div>
+            )}
+
+            {/* REPORT ON BEHALF OF ANOTHER PERSON — includes Legal Role / Representative + Mandatory Live Camera */}
+            {forOther && (
+              <div className="rounded-2xl border border-amber-200 bg-amber-50/50 p-4 shadow-sm space-y-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-xs font-extrabold text-amber-950">
+                    <UserCheck className="h-4 w-4 text-amber-700" />
+                    <span>مشخصات و احراز هویت فرد آسیب‌دیده (ثبت به جای فرد دیگر)</span>
+                  </div>
+                  <span className="text-[11px] font-bold text-rose-700">
+                    تمامی موارد هویتی و تصویر چهره اجباری است
+                  </span>
+                </div>
+
+                {/* Moved here into Step 1 for-other flow: Who are you filing for + Lawyer/Representative doc */}
+                <div className="space-y-2.5 rounded-xl border border-amber-200 bg-white p-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="text-xs font-bold text-slate-900">
+                      {isPureService
+                        ? 'این درخواست را با چه سمتی و برای چه کسی ثبت می‌کنید؟'
+                        : 'این گزارش را با چه سمتی و از طرف چه کسی پر می‌کنید؟'}
+                    </label>
+                    <span className="text-[10px] font-semibold text-rose-600">اجباری</span>
+                  </div>
+                  <select
+                    value={selectedRole.id}
+                    onChange={(e) => {
+                      setRoleId(e.target.value);
+                      setOtherVerifyError('');
+                    }}
+                    className="h-11 w-full rounded-xl border border-slate-300 bg-white px-3 text-xs text-slate-900 focus:border-amber-500 focus:outline-none"
+                  >
+                    {forOtherRoleOptions.map((r) => (
+                      <option key={r.id} value={r.id}>
+                        {r.label}
+                      </option>
+                    ))}
+                  </select>
+
+                  {selectedRole.needsRepDoc && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-300 bg-amber-50/70 p-3 text-xs">
+                      <div className="min-w-0">
+                        <div className="font-bold text-amber-950">
+                          تصویر وکالت‌نامه، قیم‌نامه یا معرفی‌نامه قانونی
+                        </div>
+                        <div className="mt-0.5 text-[10px] font-semibold text-rose-700">
+                          {repDocName ? `فایل پیوست‌شده: ${repDocName}` : 'برای وکیل / نماینده قانونی اجباری است'}
+                        </div>
+                      </div>
+                      <label className="inline-flex min-h-[38px] shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-amber-300 bg-white px-3 py-1.5 font-bold text-amber-900 shadow-2xs transition hover:bg-amber-100">
+                        <Paperclip className="h-3.5 w-3.5" />
+                        <span>{repDocName ? 'تغییر مدرک' : 'بارگذاری مدرک نمایندگی'}</span>
+                        <input
+                          type="file"
+                          className="hidden"
+                          onChange={(e) => {
+                            const f = e.target.files?.[0];
+                            if (f) {
+                              setRepDocName(f.name);
+                              setOtherVerifyError('');
+                            }
+                          }}
+                        />
+                      </label>
+                    </div>
+                  )}
+                </div>
+
                 <p className="text-[11px] leading-relaxed text-amber-900">
-                  نام، کد ملی و تاریخ تولد فرد را وارد کنید تا هویت او تایید شود و این گزارش در بخش پرونده‌های خود ایشان هم ثبت گردد.
+                  مشخصات سجلی و عکس واضح چهره فرد صاحب پرونده را ثبت کنید تا هویت و تصویر چهره ایشان به‌صورت دقیق احراز و در پرونده ذخیره شود.
                 </p>
 
                 <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
@@ -1826,7 +2379,7 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
                       setOtherVerified(false);
                     }}
                     placeholder="نام و نام خانوادگی فرد"
-                    className="h-10 rounded-xl border border-slate-300 bg-white px-3 text-xs text-slate-900"
+                    className="h-10 rounded-xl border border-slate-300 bg-white px-3 text-xs text-slate-900 focus:border-amber-500 focus:outline-none"
                   />
                   <div>
                     <input
@@ -1838,7 +2391,7 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
                         setOtherVerified(false);
                       }}
                       placeholder="کد ملی ۱۰ رقمی فرد"
-                      className="tabular-nums h-10 w-full rounded-xl border border-slate-300 bg-white px-3 text-xs text-slate-900"
+                      className="tabular-nums h-10 w-full rounded-xl border border-slate-300 bg-white px-3 text-xs text-slate-900 focus:border-amber-500 focus:outline-none"
                     />
                     {otherPerson.nationalId && !otherNidCheck.valid && (
                       <p className="mt-1 text-[10px] text-rose-600">{otherNidCheck.message}</p>
@@ -1852,7 +2405,7 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
                       setOtherVerified(false);
                     }}
                     placeholder="تاریخ تولد (مثلاً ۱۳۷۲/۰۴/۱۵)"
-                    className="tabular-nums h-10 rounded-xl border border-slate-300 bg-white px-3 text-xs text-slate-900"
+                    className="tabular-nums h-10 rounded-xl border border-slate-300 bg-white px-3 text-xs text-slate-900 focus:border-amber-500 focus:outline-none"
                   />
                   <input
                     type="text"
@@ -1863,8 +2416,87 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
                       setOtherVerified(false);
                     }}
                     placeholder="شماره تماس جایگزین (اختیاری)"
-                    className="tabular-nums h-10 rounded-xl border border-slate-300 bg-white px-3 text-xs text-slate-900"
+                    className="tabular-nums h-10 rounded-xl border border-slate-300 bg-white px-3 text-xs text-slate-900 focus:border-amber-500 focus:outline-none"
                   />
+                </div>
+
+                {/* Mandatory Live Camera Face Capture (No file upload allowed) */}
+                <div
+                  className={`rounded-xl border p-3.5 transition ${
+                    otherPerson.facePhotoDataUrl
+                      ? otherVerified
+                        ? 'border-emerald-300 bg-emerald-50/60'
+                        : 'border-amber-300 bg-white'
+                      : 'border-dashed border-amber-400 bg-white/90'
+                  }`}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-xs font-extrabold text-slate-900">
+                      <Camera className="h-4 w-4 text-amber-700 shrink-0" />
+                      <span>ثبت تصویر زنده چهره فرد با دوربین</span>
+                    </div>
+                    <span className="text-[11px] font-bold text-rose-600">اجباری</span>
+                  </div>
+
+                  {otherPerson.facePhotoDataUrl ? (
+                    <div className="mt-3 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <img
+                          src={otherPerson.facePhotoDataUrl}
+                          alt="تصویر چهره ثبت‌شده با دوربین"
+                          referrerPolicy="no-referrer"
+                          className="h-20 w-20 shrink-0 rounded-xl border border-slate-200 bg-slate-100 object-cover shadow-xs"
+                        />
+                        <div className="min-w-0 space-y-1">
+                          <div className="truncate text-xs font-bold text-slate-900">
+                            {otherPerson.facePhotoName || 'تصویر زنده دوربین'}
+                          </div>
+                          <div
+                            className={`text-[11px] font-bold ${
+                              otherVerified ? 'text-emerald-700' : 'text-amber-700'
+                            }`}
+                          >
+                            {otherVerified
+                              ? 'تطبیق تصویر چهره و هویت سجلی تایید شد'
+                              : 'تصویر چهره ثبت شد · آماده احراز هویت'}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => setShowFaceCameraModal(true)}
+                          className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 text-xs font-bold text-slate-700 transition hover:bg-slate-50"
+                        >
+                          <Camera className="h-3.5 w-3.5" />
+                          <span>گرفتن عکس مجدد</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleRemoveOtherFacePhoto}
+                          className="inline-flex min-h-[40px] items-center gap-1 rounded-xl border border-rose-200 bg-rose-50 px-3 text-xs font-bold text-rose-700 transition hover:bg-rose-100"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                          <span>حذف</span>
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="mt-2.5 space-y-2.5">
+                      <p className="text-[11px] leading-relaxed text-slate-600">
+                        جهت احراز هویت دقیق، چهره فرد باید در لحظه از طریق دوربین ثبت شود (امکان بارگذاری عکس از گالری غیرفعال است).
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => setShowFaceCameraModal(true)}
+                        className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-amber-600 px-4 py-2 text-xs font-bold text-white transition hover:bg-amber-700 active:scale-[0.98]"
+                      >
+                        <Camera className="h-4 w-4 shrink-0" />
+                        <span>باز کردن دوربین و ثبت چهره</span>
+                      </button>
+                    </div>
+                  )}
                 </div>
 
                 {otherVerifyError && (
@@ -1875,35 +2507,59 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
                   <button
                     type="button"
                     onClick={handleVerifyOtherPerson}
-                    className="min-h-[40px] rounded-xl bg-amber-600 px-4 py-2 text-xs font-bold text-white transition hover:bg-amber-700"
+                    className="min-h-[42px] rounded-xl bg-amber-600 px-4 py-2 text-xs font-bold text-white transition hover:bg-amber-700"
                   >
-                    تایید هویت با ثبت احوال
+                    تایید هویت و تطبیق چهره با ثبت احوال
                   </button>
 
                   {otherVerified && (
                     <span className="flex items-center gap-1.5 text-xs font-bold text-emerald-700">
-                      <CheckCircle2 className="h-4 w-4" />
-                      <span>هویت فرد تایید شد · در پرونده‌های ایشان هم ثبت می‌شود</span>
+                      <CheckCircle2 className="h-4 w-4 shrink-0" />
+                      <span>هویت و تصویر چهره تایید شد · در پرونده‌های ایشان هم ثبت می‌شود</span>
                     </span>
                   )}
                 </div>
               </div>
             )}
 
-            {/* ADDITIONAL SIMULTANEOUS INCIDENTS (Complaints only — never shown for administrative services) */}
+            {/* ADDITIONAL SIMULTANEOUS INCIDENTS (Complaints only — collapsed by default in simple mode) */}
             {allowCrossCutting && (
-              <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm space-y-3">
-                <div className="flex items-start gap-2">
-                  <Layers className="mt-0.5 h-4.5 w-4.5 shrink-0 text-blue-600" />
-                  <div>
-                    <h3 className="text-xs font-extrabold text-slate-900">
-                      آیا در همین اتفاق، موضوع دیگری هم رخ داده است؟
-                    </h3>
-                    <p className="mt-0.5 text-[11px] leading-relaxed text-slate-500">
-                      اگر هم‌زمان اتفاق دیگری هم افتاده (مثلاً آسیب بدنی یا تخریب اموال همراه با سرقت)، می‌توانید به شکل خلاصه آن را هم به همین پرونده اضافه کنید.
-                    </p>
+              <div className="overflow-hidden rounded-2xl border border-slate-200/80 bg-white">
+                {isSimple ? (
+                  <button
+                    type="button"
+                    onClick={() => setShowSimpleCrossPicker((v) => !v)}
+                    className="flex min-h-[52px] w-full items-center justify-between gap-2 px-4 py-3 text-right"
+                  >
+                    <div className="flex items-center gap-2">
+                      <Layers className="h-4 w-4 shrink-0 text-blue-600" />
+                      <span className="text-xs font-extrabold text-slate-900">
+                        افزودن موضوع همزمان دیگر
+                        {relatedCases.length > 0 && ` (${toPersianDigits(relatedCases.length)})`}
+                      </span>
+                    </div>
+                    <ChevronDown
+                      className={`h-4 w-4 text-slate-400 transition-transform ${
+                        showSimpleCrossPicker || relatedCases.length > 0 ? 'rotate-180 text-blue-600' : ''
+                      }`}
+                    />
+                  </button>
+                ) : (
+                  <div className="flex items-start gap-2 p-4 pb-0">
+                    <Layers className="mt-0.5 h-4.5 w-4.5 shrink-0 text-blue-600" />
+                    <div>
+                      <h3 className="text-xs font-extrabold text-slate-900">
+                        آیا در همین اتفاق، موضوع دیگری هم رخ داده است؟
+                      </h3>
+                      <p className="mt-0.5 text-[11px] leading-relaxed text-slate-500">
+                        اگر هم‌زمان اتفاق دیگری هم افتاده (مثلاً آسیب بدنی یا تخریب اموال همراه با سرقت)، می‌توانید به شکل خلاصه آن را هم به همین پرونده اضافه کنید.
+                      </p>
+                    </div>
                   </div>
-                </div>
+                )}
+
+                {(!isSimple || showSimpleCrossPicker || relatedCases.length > 0) && (
+                <div className={`space-y-3 p-4 ${isSimple ? 'border-t border-slate-100 bg-slate-50/60 pt-3' : 'pt-3'}`}>
 
                 {/* Quick Cross-Incident Chips */}
                 <div className="flex flex-wrap gap-1.5">
@@ -1988,6 +2644,8 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
                       </div>
                     ))}
                   </div>
+                )}
+                </div>
                 )}
               </div>
             )}
@@ -2185,38 +2843,94 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
                   </div>
                 )}
 
-                {showTimeRange && (
-                  <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-                    <div className="flex items-center justify-between">
-                      <label className="text-xs font-bold text-slate-800">
-                        زمان تقریبی اتفاق (از آخرین باری که مطمئن بودید تا زمان متوجه شدن)
-                      </label>
-                      <span className="text-[10px] font-semibold text-rose-600">اجباری</span>
-                    </div>
-                    <div className="mt-2.5 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                      <div>
-                        <span className="text-[11px] text-slate-500">از ساعت / تاریخ</span>
-                        <input
-                          type="text"
-                          value={timeStart}
-                          onChange={(e) => setTimeStart(e.target.value)}
-                          placeholder="مثلاً دیروز ساعت ۲۱:۰۰"
-                          className="mt-1 h-10 w-full rounded-xl border border-slate-300 px-3 text-xs focus:border-blue-600 focus:outline-none"
-                        />
+                {showTimeRange && (() => {
+                  const endDateStatus = timeEnd.trim()
+                    ? validatePersianDateInput(timeEnd)
+                    : null;
+                  const todayPersian = getSystemDatePersian();
+                  return (
+                    <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm space-y-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <label className="text-xs font-bold text-slate-800">
+                          {isTheftCase
+                            ? 'تاریخ و زمان وقوع و اطلاع از سرقت'
+                            : 'تاریخ و زمان دقیق وقوع / اطلاع از اتفاق'}
+                        </label>
+                        <span className="text-[10px] font-semibold text-rose-600">
+                          ثبت تاریخ دقیق اجباری
+                        </span>
                       </div>
-                      <div>
-                        <span className="text-[11px] text-slate-500">تا ساعت / تاریخ</span>
-                        <input
-                          type="text"
-                          value={timeEnd}
-                          onChange={(e) => setTimeEnd(e.target.value)}
-                          placeholder="مثلاً امروز ساعت ۰۷:۳۰"
-                          className="mt-1 h-10 w-full rounded-xl border border-slate-300 px-3 text-xs focus:border-blue-600 focus:outline-none"
-                        />
+                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                        <div>
+                          <span className="block text-[11px] font-semibold text-slate-600">
+                            {isTheftCase
+                              ? 'تاریخ و ساعت آخرین بار اطمینان از وجود مال (اختیاری)'
+                              : 'تاریخ و ساعت شروع اتفاق (اختیاری)'}
+                          </span>
+                          <input
+                            type="text"
+                            value={toPersianDigits(timeStart)}
+                            onChange={(e) => {
+                              setTimeStart(e.target.value);
+                              setStep2TimeError('');
+                            }}
+                            placeholder="مثلاً ۱۴۰۵/۰۹/۰۷ — ساعت ۲۱:۰۰"
+                            className="tabular-nums mt-1 h-10 w-full rounded-xl border border-slate-300 px-3 text-xs focus:border-blue-600 focus:outline-none"
+                          />
+                        </div>
+                        <div>
+                          <div className="flex flex-wrap items-center justify-between gap-1">
+                            <span className="text-[11px] font-bold text-slate-800">
+                              {isTheftCase
+                                ? 'آخرین تاریخی که از سرقت مطلع شده‌اید (اجباری)'
+                                : 'تاریخ و ساعت اطلاع از اتفاق (اجباری)'}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setTimeEnd(todayPersian);
+                                setStep2TimeError('');
+                              }}
+                              className="rounded-md bg-blue-50 px-2 py-0.5 text-[10px] font-bold text-blue-700 hover:bg-blue-100"
+                            >
+                              درج تاریخ ({todayPersian})
+                            </button>
+                          </div>
+                          <input
+                            type="text"
+                            value={toPersianDigits(timeEnd)}
+                            onChange={(e) => {
+                              setTimeEnd(e.target.value);
+                              setStep2TimeError('');
+                            }}
+                            placeholder={`مثلاً ${todayPersian} — ساعت ۰۷:۳۰`}
+                            className={`tabular-nums mt-1 h-10 w-full rounded-xl border px-3 text-xs focus:outline-none ${
+                              endDateStatus
+                                ? endDateStatus.valid
+                                  ? 'border-emerald-500 focus:border-emerald-600'
+                                  : 'border-rose-400 focus:border-rose-600'
+                                : 'border-slate-300 focus:border-blue-600'
+                            }`}
+                          />
+                          {endDateStatus && !endDateStatus.valid && (
+                            <p className="mt-1 text-[11px] text-rose-600">
+                              {endDateStatus.message}
+                            </p>
+                          )}
+                        </div>
                       </div>
+                      <p className="text-[11px] text-slate-500">
+                        لطفاً تاریخ دقیق شمسی (سال/ماه/روز) را وارد کنید؛ ثبت عبارات کلی مانند «امروز» یا «دیروز» مجاز نیست.
+                      </p>
+                      {step2TimeError && (
+                        <div className="flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-[11px] font-bold text-rose-700">
+                          <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                          <span>{step2TimeError}</span>
+                        </div>
+                      )}
                     </div>
-                  </div>
-                )}
+                  );
+                })()}
 
                 {activeCase.methodField && (
                   <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
@@ -2278,6 +2992,13 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
                   type: 'currency',
                   level: 'optional',
                 })}
+
+              {step3InsuranceError && (
+                <div className="flex items-start gap-2 rounded-xl border border-rose-300 bg-rose-50 px-3 py-2.5 text-xs font-bold text-rose-800">
+                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
+                  <span>{step3InsuranceError}</span>
+                </div>
+              )}
             </div>
 
             {/* Additional Simultaneous Incident Fields (Concise Mode) */}
@@ -2643,61 +3364,154 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
         {step === 5 && (
           <div className="space-y-4">
             {/* Submitter Auth Info */}
-            <div className="space-y-2 rounded-2xl border border-emerald-200 bg-emerald-50/70 p-4">
+            <div className="space-y-2.5 rounded-2xl border border-emerald-200 bg-emerald-50/70 p-4">
               <div className="flex items-center gap-2 text-xs font-extrabold text-emerald-900">
                 <Sparkles className="h-4 w-4 text-emerald-600" />
                 <span>
                   {forOther
                     ? 'مشخصات ثبت‌کننده (شما) خودکار از سامانه دریافت شد'
-                    : 'مشخصات هویتی شما خودکار از سامانه دریافت شد'}
+                    : 'مشخصات هویتی و تصویر چهره شما'}
                 </span>
               </div>
-              <div className="grid grid-cols-1 gap-2 rounded-xl bg-white/80 p-3 text-xs text-slate-800 sm:grid-cols-2">
-                <div>
-                  <span className="text-slate-500">نام: </span>
-                  <strong className="font-bold">محمدرضا یزدان پناه نامقی</strong>
-                </div>
-                <div>
-                  <span className="text-slate-500">تلفن: </span>
-                  <strong className="tabular-nums font-bold">۰۹۹۳۴۸۳۰۳۱۷</strong>
-                </div>
-                <div>
-                  <span className="text-slate-500">کد ملی: </span>
-                  <strong className="tabular-nums font-bold">۰۰۸••••۱۲۳</strong>
-                </div>
-                <div>
-                  <span className="text-slate-500">تاریخ تولد: </span>
-                  <strong className="tabular-nums font-bold">۱۳۷۴/۰۵/۱۲</strong>
+              <div className="flex flex-col gap-3 rounded-xl bg-white/80 p-3 text-xs text-slate-800 sm:flex-row sm:items-center">
+                {!forOther &&
+                  (selfFacePhoto.dataUrl ? (
+                    <img
+                      src={selfFacePhoto.dataUrl}
+                      alt="تصویر چهره متقاضی"
+                      referrerPolicy="no-referrer"
+                      className="h-16 w-16 shrink-0 rounded-xl border border-emerald-300 bg-white object-cover"
+                    />
+                  ) : (
+                    <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-xl border border-dashed border-rose-300 bg-rose-50 text-rose-600">
+                      <Camera className="h-6 w-6" />
+                    </div>
+                  ))}
+                <div className="grid flex-1 grid-cols-1 gap-2 sm:grid-cols-2">
+                  <div>
+                    <span className="text-slate-500">نام: </span>
+                    <strong className="font-bold">محمدرضا یزدان پناه نامقی</strong>
+                  </div>
+                  <div>
+                    <span className="text-slate-500">تلفن: </span>
+                    <strong className="tabular-nums font-bold">۰۹۹۳۴۸۳۰۳۱۷</strong>
+                  </div>
+                  <div>
+                    <span className="text-slate-500">کد ملی: </span>
+                    <strong className="tabular-nums font-bold">۰۰۸••••۱۲۳</strong>
+                  </div>
+                  <div>
+                    <span className="text-slate-500">تاریخ تولد: </span>
+                    <strong className="tabular-nums font-bold">۱۳۷۴/۰۵/۱۲</strong>
+                  </div>
                 </div>
               </div>
+              {!forOther && !selfFacePhoto.dataUrl && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-[11px] font-bold text-rose-800">
+                  <span>ثبت تصویر زنده چهره شما با دوربین در گام اول اجباری است.</span>
+                  <button
+                    type="button"
+                    onClick={() => goToWizardStep(1)}
+                    className="rounded-lg bg-rose-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-rose-700"
+                  >
+                    بازگشت به گام ۱
+                  </button>
+                </div>
+              )}
             </div>
 
             {/* Beneficiary Summary if reporting on behalf of another person */}
             {forOther && (
-              <div className="space-y-2 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-xs text-amber-950">
-                <div className="flex items-center gap-2 font-extrabold">
-                  <UserCheck className="h-4 w-4 text-amber-700" />
-                  <span>صاحب اصلی پرونده (گزارش به جای فرد دیگر)</span>
+              <div className="space-y-2.5 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-xs text-amber-950">
+                <div className="flex flex-wrap items-center justify-between gap-2 font-extrabold">
+                  <div className="flex items-center gap-2">
+                    <UserCheck className="h-4 w-4 text-amber-700" />
+                    <span>صاحب اصلی پرونده (ثبت به جای فرد دیگر)</span>
+                  </div>
+                  {otherPerson.facePhotoDataUrl &&
+                  otherVerified &&
+                  (!selectedRole.needsRepDoc || repDocName) ? (
+                    <span className="text-[11px] font-bold text-emerald-700">
+                      احراز هویت و تصویر چهره تایید شده
+                    </span>
+                  ) : (
+                    <span className="text-[11px] font-bold text-rose-700">
+                      نیازمند تکمیل تصویر چهره و احراز هویت
+                    </span>
+                  )}
                 </div>
-                <div className="grid grid-cols-1 gap-1.5 rounded-xl bg-white/80 p-3 sm:grid-cols-3">
-                  <div>
-                    نام: <strong>{otherPerson.fullName || 'تکمیل‌نشده'}</strong>
-                  </div>
-                  <div>
-                    کد ملی:{' '}
-                    <strong className="tabular-nums">
-                      {toPersianDigits(otherPerson.nationalId || '---')}
-                    </strong>
-                  </div>
-                  <div>
-                    تاریخ تولد:{' '}
-                    <strong className="tabular-nums">
-                      {toPersianDigits(otherPerson.birthDate || '---')}
-                    </strong>
+                <div className="flex flex-col gap-3 rounded-xl bg-white/85 p-3 sm:flex-row sm:items-center">
+                  {otherPerson.facePhotoDataUrl ? (
+                    <img
+                      src={otherPerson.facePhotoDataUrl}
+                      alt={`تصویر چهره ${otherPerson.fullName || 'صاحب پرونده'}`}
+                      referrerPolicy="no-referrer"
+                      className="h-16 w-16 shrink-0 rounded-xl border border-amber-200 bg-slate-100 object-cover"
+                    />
+                  ) : (
+                    <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-xl border border-dashed border-rose-300 bg-rose-50 text-rose-600">
+                      <Camera className="h-6 w-6" />
+                    </div>
+                  )}
+                  <div className="grid flex-1 grid-cols-1 gap-1.5 sm:grid-cols-2">
+                    <div>
+                      سمت ثبت‌کننده: <strong>{selectedRole.label}</strong>
+                    </div>
+                    {selectedRole.needsRepDoc && (
+                      <div>
+                        مدرک نمایندگی:{' '}
+                        <strong className={repDocName ? 'text-emerald-700' : 'text-rose-700'}>
+                          {repDocName || 'بارگذاری نشده'}
+                        </strong>
+                      </div>
+                    )}
+                    <div>
+                      نام صاحب پرونده: <strong>{otherPerson.fullName || 'تکمیل‌نشده'}</strong>
+                    </div>
+                    <div>
+                      کد ملی:{' '}
+                      <strong className="tabular-nums">
+                        {toPersianDigits(otherPerson.nationalId || '---')}
+                      </strong>
+                    </div>
+                    <div>
+                      تاریخ تولد:{' '}
+                      <strong className="tabular-nums">
+                        {toPersianDigits(otherPerson.birthDate || '---')}
+                      </strong>
+                    </div>
+                    {otherPerson.contactPhone.trim() && (
+                      <div>
+                        تلفن جایگزین:{' '}
+                        <strong className="tabular-nums">
+                          {toPersianDigits(otherPerson.contactPhone)}
+                        </strong>
+                      </div>
+                    )}
                   </div>
                 </div>
+                {(!otherPerson.facePhotoDataUrl ||
+                  !otherVerified ||
+                  (selectedRole.needsRepDoc && !repDocName)) && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-[11px] font-bold text-rose-800">
+                    <span>
+                      {selectedRole.needsRepDoc && !repDocName
+                        ? 'بارگذاری تصویر وکالت‌نامه / معرفی‌نامه قانونی در گام اول اجباری است.'
+                        : !otherPerson.facePhotoDataUrl
+                        ? 'ثبت تصویر چهره فرد با دوربین در گام اول اجباری است.'
+                        : 'احراز هویت و تطبیق چهره فرد در گام اول تکمیل نشده است.'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => goToWizardStep(1)}
+                      className="rounded-lg bg-rose-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-rose-700"
+                    >
+                      بازگشت به گام ۱
+                    </button>
+                  </div>
+                )}
                 <p className="text-[11px] text-amber-900">
-                  این پرونده هم در کارتابل شما و هم در بخش پرونده‌های کد ملی فرد آسیب‌دیده ثبت می‌شود.
+                  این پرونده همراه با تصویر چهره احرازشده در کارتابل شما و بخش پرونده‌های کد ملی فرد آسیب‌دیده ثبت می‌شود.
                 </p>
               </div>
             )}
@@ -2719,15 +3533,11 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
                   type="button"
                   onClick={() => {
                     setAddressSourceMode('sakha');
-                    const allSakha = customSakhaResult
-                      ? [...USER_SAKHA_ADDRESSES, customSakhaResult]
-                      : USER_SAKHA_ADDRESSES;
                     const chosen =
-                      allSakha.find((a) => a.id === selectedSakhaId) || USER_SAKHA_ADDRESSES[0];
+                      USER_SAKHA_ADDRESSES.find((a) => a.id === selectedSakhaId) || USER_SAKHA_ADDRESSES[0];
                     setSelectedSakhaId(chosen.id);
                     setCitizenAddress(chosen.fullAddress);
                     setCitizenPostal(toPersianDigits(chosen.postalCode));
-                    setSakhaError('');
                   }}
                   className={`flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border px-2.5 text-xs font-bold transition ${
                     addressSourceMode === 'sakha'
@@ -2742,7 +3552,6 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
                   type="button"
                   onClick={() => {
                     setAddressSourceMode('manual');
-                    setSakhaError('');
                   }}
                   className={`flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border px-2.5 text-xs font-bold transition ${
                     addressSourceMode === 'manual'
@@ -2751,122 +3560,66 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
                   }`}
                 >
                   <Edit3 className="h-3.5 w-3.5" />
-                  <span>ورود دستی نشانی</span>
+                  <span>ورود دستی نشانی فعلی</span>
                 </button>
               </div>
 
               {addressSourceMode === 'sakha' ? (
-                <div className="space-y-3">
-                  <div className="space-y-2">
-                    <div className="text-[11px] font-bold text-slate-700">
-                      کدهای پستی ثبت‌شده شما در سامانه سخا (انتخاب کنید):
-                    </div>
-                    {[
-                      ...USER_SAKHA_ADDRESSES,
-                      ...(customSakhaResult &&
-                      !USER_SAKHA_ADDRESSES.some((a) => a.postalCode === customSakhaResult.postalCode)
-                        ? [customSakhaResult]
-                        : []),
-                    ].map((addr) => {
-                      const active = selectedSakhaId === addr.id;
-                      return (
-                        <button
-                          key={addr.id}
-                          type="button"
-                          onClick={() => {
-                            setSelectedSakhaId(addr.id);
-                            setCitizenAddress(addr.fullAddress);
-                            setCitizenPostal(toPersianDigits(addr.postalCode));
-                            setSakhaError('');
-                          }}
-                          className={`flex w-full items-start justify-between gap-3 rounded-xl border p-3 text-right transition ${
-                            active
-                              ? 'border-blue-600 bg-blue-50/70 ring-1 ring-blue-200'
-                              : 'border-slate-200 bg-slate-50/60 hover:border-blue-300 hover:bg-white'
-                          }`}
-                        >
-                          <div className="min-w-0 space-y-1">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <span className="text-xs font-extrabold text-slate-900">
-                                {addr.title}
-                              </span>
-                              <span className="tabular-nums rounded-md border border-blue-200 bg-white px-2 py-0.5 text-[10px] font-bold text-blue-800">
-                                کد پستی: {toPersianDigits(addr.postalCode)}
-                              </span>
-                            </div>
-                            <p className="text-[11px] leading-relaxed text-slate-700">
-                              {addr.fullAddress}
-                            </p>
-                            <div className="text-[10px] font-medium text-emerald-700">
-                              {addr.verifiedSource}
-                            </div>
-                          </div>
-                          <div
-                            className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border ${
-                              active
-                                ? 'border-blue-600 bg-blue-600 text-white'
-                                : 'border-slate-300 bg-white'
-                            }`}
-                          >
-                            {active && <CheckCircle2 className="h-3.5 w-3.5" />}
-                          </div>
-                        </button>
-                      );
-                    })}
+                <div className="space-y-2">
+                  <div className="text-[11px] font-bold text-slate-700">
+                    کدهای پستی ثبت‌شده شما در سامانه سخا (انتخاب کنید):
                   </div>
-
-                  {/* Inquiry another postal code via Sakha */}
-                  <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-2">
-                    <div className="text-[11px] font-bold text-slate-700">
-                      استعلام نشانی با کد پستی دیگر از سامانه سخا:
-                    </div>
-                    <div className="flex flex-col gap-2 sm:flex-row">
-                      <input
-                        type="text"
-                        inputMode="numeric"
-                        maxLength={10}
-                        value={toPersianDigits(sakhaPostalInput)}
-                        onChange={(e) => {
-                          setSakhaPostalInput(toEnglishDigits(e.target.value).replace(/\D/g, '').slice(0, 10));
-                          setSakhaError('');
-                        }}
-                        placeholder="کد پستی ۱۰ رقمی را وارد کنید (مثلاً ۱۴۵۷۸۳۲۱۰۹)"
-                        className="tabular-nums h-10 flex-1 rounded-xl border border-slate-300 bg-white px-3 text-xs focus:border-blue-600 focus:outline-none"
-                      />
+                  {USER_SAKHA_ADDRESSES.map((addr) => {
+                    const active = selectedSakhaId === addr.id;
+                    return (
                       <button
+                        key={addr.id}
                         type="button"
                         onClick={() => {
-                          const chk = validatePostalCode(sakhaPostalInput);
-                          if (!chk.valid) {
-                            setSakhaError(chk.message || 'کد پستی باید دقیقاً ۱۰ رقم معتبر باشد.');
-                            return;
-                          }
-                          const res = lookupSakhaByPostalCode(sakhaPostalInput);
-                          if (!res) {
-                            setSakhaError('نشانی مرتبط با این کد پستی در سامانه سخا یافت نشد.');
-                            return;
-                          }
-                          setCustomSakhaResult(res);
-                          setSelectedSakhaId(res.id);
-                          setCitizenAddress(res.fullAddress);
-                          setCitizenPostal(toPersianDigits(res.postalCode));
-                          setSakhaPostalInput('');
-                          setSakhaError('');
+                          setSelectedSakhaId(addr.id);
+                          setCitizenAddress(addr.fullAddress);
+                          setCitizenPostal(toPersianDigits(addr.postalCode));
                         }}
-                        className="inline-flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-xl bg-blue-600 px-3.5 text-xs font-bold text-white transition hover:bg-blue-700"
+                        className={`flex w-full items-start justify-between gap-3 rounded-xl border p-3 text-right transition ${
+                          active
+                            ? 'border-blue-600 bg-blue-50/70 ring-1 ring-blue-200'
+                            : 'border-slate-200 bg-slate-50/60 hover:border-blue-300 hover:bg-white'
+                        }`}
                       >
-                        <Search className="h-3.5 w-3.5" />
-                        <span>استعلام از سخا</span>
+                        <div className="min-w-0 space-y-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-xs font-extrabold text-slate-900">
+                              {addr.title}
+                            </span>
+                            <span className="tabular-nums rounded-md border border-blue-200 bg-white px-2 py-0.5 text-[10px] font-bold text-blue-800">
+                              کد پستی: {toPersianDigits(addr.postalCode)}
+                            </span>
+                          </div>
+                          <p className="text-[11px] leading-relaxed text-slate-700">
+                            {addr.fullAddress}
+                          </p>
+                          <div className="text-[10px] font-medium text-emerald-700">
+                            {addr.verifiedSource}
+                          </div>
+                        </div>
+                        <div
+                          className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border ${
+                            active
+                              ? 'border-blue-600 bg-blue-600 text-white'
+                              : 'border-slate-300 bg-white'
+                          }`}
+                        >
+                          {active && <CheckCircle2 className="h-3.5 w-3.5" />}
+                        </div>
                       </button>
-                    </div>
-                    {sakhaError && <p className="text-[11px] font-semibold text-rose-600">{sakhaError}</p>}
-                  </div>
+                    );
+                  })}
                 </div>
               ) : (
                 <div className="space-y-2.5">
                   <div>
                     <label className="text-[11px] font-bold text-slate-700">
-                      کد پستی ۱۰ رقمی محل سکونت
+                      کد پستی ۱۰ رقمی محل سکونت فعلی
                     </label>
                     <input
                       type="text"
@@ -2885,13 +3638,13 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
                   </div>
                   <div>
                     <label className="text-[11px] font-bold text-slate-700">
-                      نشانی کامل محل سکونت (استان، شهر، خیابان، کوچه، پلاک و واحد)
+                      نشانی کامل محل سکونت فعلی (استان، شهر، خیابان، کوچه، پلاک و واحد)
                     </label>
                     <textarea
                       rows={2}
                       value={citizenAddress}
                       onChange={(e) => setCitizenAddress(e.target.value)}
-                      placeholder="نشانی دقیق محل سکونت خود را وارد کنید..."
+                      placeholder="نشانی دقیق محل سکونت فعلی خود را وارد کنید..."
                       className="mt-1 w-full rounded-xl border border-slate-300 p-3 text-xs leading-relaxed focus:border-blue-600 focus:outline-none"
                     />
                   </div>
@@ -2904,7 +3657,7 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
                   <div className="flex flex-wrap items-center justify-between gap-1 font-bold text-emerald-900">
                     <span>نشانی ثبت‌شده در پرونده:</span>
                     <span className="tabular-nums text-[10px] font-bold text-emerald-700">
-                      {addressSourceMode === 'sakha' ? 'تاییدشده از سامانه سخا' : 'ورود دستی'} · کد پستی:{' '}
+                      {addressSourceMode === 'sakha' ? 'تاییدشده از سامانه سخا' : 'ورود دستی نشانی فعلی'} · کد پستی:{' '}
                       {toPersianDigits(citizenPostal || '---')}
                     </span>
                   </div>
@@ -2913,45 +3666,6 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
               )}
             </div>
 
-            {/* Role Selection */}
-            {!forOther && (
-              <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-                <label className="text-xs font-bold text-slate-800">
-                  {isPureService
-                    ? 'این درخواست از طرف چه کسی ثبت می‌شود؟'
-                    : 'این گزارش را از طرف چه کسی ثبت می‌کنید؟'}
-                </label>
-                <select
-                  value={roleId}
-                  onChange={(e) => setRoleId(e.target.value)}
-                  className="h-11 w-full rounded-xl border border-slate-300 bg-white px-3 text-xs"
-                >
-                  {roleOptionsToUse.map((r) => (
-                    <option key={r.id} value={r.id}>
-                      {r.label}
-                    </option>
-                  ))}
-                </select>
-
-                {selectedRole.needsRepDoc && (
-                  <div className="flex items-center justify-between rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs">
-                    <span className="font-semibold text-amber-900">
-                      تصویر وکالت‌نامه، قیم‌نامه یا معرفی‌نامه
-                    </span>
-                    <label className="cursor-pointer rounded-lg bg-white px-3 py-1.5 font-bold text-amber-800 shadow-sm">
-                      {repDocName || 'بارگذاری مدرک'}
-                      <input
-                        type="file"
-                        className="hidden"
-                        onChange={(e) =>
-                          e.target.files?.[0] && setRepDocName(e.target.files[0].name)
-                        }
-                      />
-                    </label>
-                  </div>
-                )}
-              </div>
-            )}
 
             {/* Contextual Linked Certificates, Referrals & Legal Forms BEFORE Final Submit */}
             {certificateSpecs.length > 0 && (
@@ -2988,6 +3702,44 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
                       ? uploadedDocs[spec.linkedDocId]
                       : undefined;
 
+                    if (spec.lockedUntilJudicial) {
+                      return (
+                        <div
+                          key={spec.id}
+                          className="space-y-2.5 rounded-2xl border border-amber-300 bg-amber-50/80 p-3.5"
+                        >
+                          <div className="flex flex-wrap items-start justify-between gap-2">
+                            <div className="flex items-start gap-2.5">
+                              <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-xl bg-amber-100 text-amber-700">
+                                <Lock className="h-4 w-4" />
+                              </div>
+                              <div>
+                                <div className="text-xs font-extrabold text-amber-950">
+                                  {spec.title}
+                                </div>
+                                <p className="mt-0.5 text-[11px] leading-relaxed text-amber-900">
+                                  {spec.lockedMessage || spec.reason}
+                                </p>
+                              </div>
+                            </div>
+                            <span className="shrink-0 rounded-lg border border-amber-300 bg-white px-2 py-0.5 text-[10px] font-extrabold text-amber-800">
+                              {spec.badgeText}
+                            </span>
+                          </div>
+                          {spec.prefilledHighlights.length > 0 && (
+                            <div className="grid grid-cols-1 gap-1.5 rounded-xl bg-white/90 p-2.5 text-[11px] text-slate-700 sm:grid-cols-2">
+                              {spec.prefilledHighlights.map((hl, i) => (
+                                <div key={i}>
+                                  <span className="text-slate-500">{hl.label}: </span>
+                                  <strong className="font-bold text-slate-900">{hl.value}</strong>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    }
+
                     return (
                       <div
                         key={spec.id}
@@ -3017,7 +3769,8 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
                               <p className="mt-0.5 text-[11px] text-slate-600">{spec.reason}</p>
                               <p className="mt-0.5 text-[10px] font-bold text-emerald-700">
                                 {isCertRequested
-                                  ? 'درخواست صدور ثبت می‌شود · پس از تایید کلانتری، دکمه دریافت گواهی زیر پرونده شما فعال می‌گردد.'
+                                  ? spec.checkboxLabel ||
+                                    'درخواست صدور ثبت می‌شود · پس از تایید کلانتری، دکمه دریافت گواهی زیر پرونده شما فعال می‌گردد.'
                                   : 'درخواست این گواهی غیرفعال شده است (برای درخواست تیک بزنید).'}
                               </p>
                             </div>
@@ -3166,15 +3919,73 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
                   <div className="font-extrabold">
                     {vehicleSmartInfo.insurance.hasInsurance
                       ? `بیمه‌نامه وسیله نقلیه از بیمه مرکزی دریافت شد (${vehicleSmartInfo.insurance.companyName})`
-                      : 'هشدار مهم: خودرو/موتور شما فاقد بیمه‌نامه معتبر است'}
+                      : 'هشدار مهم: خودرو/موتور شما فاقد بیمه‌نامه معتبر / منقضی‌شده است'}
                   </div>
                   <p className="text-[11px] leading-relaxed">
                     {vehicleSmartInfo.insurance.alertMessage}
                   </p>
+                  {!vehicleSmartInfo.insurance.hasInsurance && (
+                    <div className="tabular-nums text-[11px] font-bold text-rose-900">
+                      تاریخ انقضای بیمه‌نامه قبلی:{' '}
+                      {activePrevInsuranceExpiry
+                        ? toPersianDigits(activePrevInsuranceExpiry)
+                        : 'هنوز در گام ۳ وارد نشده است'}
+                    </div>
+                  )}
                 </div>
               </div>
             )}
 
+            {isSimple ? (
+              <div className="overflow-hidden rounded-2xl border border-slate-200/80 bg-white">
+                <button
+                  type="button"
+                  onClick={() => setShowSimpleReferralInfo((v) => !v)}
+                  className="flex min-h-[50px] w-full items-center justify-between gap-2 px-4 py-3 text-right text-xs font-extrabold text-slate-800"
+                >
+                  <span className="flex items-center gap-2">
+                    <FileText className="h-4 w-4 text-blue-600" />
+                    <span>مشخصات ارجاع و سربرگ فراجا</span>
+                  </span>
+                  <ChevronDown
+                    className={`h-4 w-4 text-slate-400 transition-transform ${
+                      showSimpleReferralInfo ? 'rotate-180 text-blue-600' : ''
+                    }`}
+                  />
+                </button>
+                {showSimpleReferralInfo && (
+                  <div className="space-y-2 border-t border-slate-100 bg-slate-50/70 p-3.5 text-xs">
+                    <div className="grid grid-cols-1 gap-1.5 rounded-xl bg-white p-3 text-[11px] sm:grid-cols-2">
+                      <div>
+                        <span className="text-slate-500">از: </span>
+                        <strong className="text-slate-900">
+                          {isRouteService ? `${selectedZone.station} (مبدأ)` : selectedZone.station}
+                        </strong>
+                      </div>
+                      <div>
+                        <span className="text-slate-500">به: </span>
+                        <strong className="text-blue-900">
+                          {isRouteService && destZone.id !== selectedZone.id
+                            ? `${destZone.station} (مقصد) و ایست‌های بازرسی مسیر`
+                            : getOfficialReferralDestination(
+                                activeCase,
+                                buildCertificateRecords(
+                                  certificateSpecs,
+                                  certFormValues,
+                                  uploadedDocs,
+                                  certRequestedMap
+                                )
+                              )}
+                        </strong>
+                      </div>
+                    </div>
+                    <p className="text-[11px] leading-relaxed text-slate-600">
+                      پس از ثبت این مرحله، پرونده وارد مرحله تایید اولیه کلانتری می‌شود و نامه رسمی با سربرگ فراجا آماده می‌گردد.
+                    </p>
+                  </div>
+                )}
+              </div>
+            ) : (
             <div className="space-y-2 rounded-2xl border border-blue-200 bg-blue-50/70 p-4 text-xs text-blue-950">
               <div className="flex items-center gap-2 font-extrabold">
                 <FileText className="h-4 w-4 text-blue-700" />
@@ -3208,6 +4019,7 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
                 پس از ثبت این مرحله، پرونده وارد مرحله <strong>تایید اولیه</strong> می‌شود و پس از تایید کلانتری، ثبت نهایی و نامه رسمی با سربرگ فراجا و اطلاعات کامل شما صادر خواهد شد.
               </p>
             </div>
+            )}
 
             {/* Notification & Pledge */}
             <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
@@ -3249,11 +4061,36 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
                 </span>
               </label>
 
-              {(!pledged || !citizenAddress.trim() || (citizenPostal && !postalCheck.valid)) && (
+              {(
+                !pledged ||
+                !citizenAddress.trim() ||
+                (citizenPostal && !postalCheck.valid) ||
+                !prevInsuranceExpiryValid ||
+                (!forOther && !selfFacePhoto.dataUrl) ||
+                (!isRouteService && showTimeRange && !validatePersianDateInput(timeEnd).valid) ||
+                (forOther &&
+                  (!otherPerson.fullName.trim() ||
+                    !otherNidCheck.valid ||
+                    !otherPerson.facePhotoDataUrl ||
+                    (selectedRole.needsRepDoc && !repDocName) ||
+                    !otherVerified))
+              ) && (
                 <div className="flex items-center gap-1.5 text-[11px] text-amber-700">
                   <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
                   <span>
-                    {!citizenAddress.trim()
+                    {!forOther && !selfFacePhoto.dataUrl
+                      ? 'ثبت تصویر زنده چهره شما با دوربین در گام اول برای ثبت پرونده اجباری است.'
+                      : forOther && selectedRole.needsRepDoc && !repDocName
+                      ? 'بارگذاری تصویر وکالت‌نامه یا معرفی‌نامه قانونی در گام اول اجباری است.'
+                      : forOther && !otherPerson.facePhotoDataUrl
+                      ? 'ثبت عکس چهره فرد با دوربین در گام اول برای احراز هویت و ثبت پرونده اجباری است.'
+                      : forOther && !otherVerified
+                      ? 'لطفاً در گام اول مشخصات و عکس چهره فرد را تایید هویت کنید.'
+                      : !isRouteService && showTimeRange && !validatePersianDateInput(timeEnd).valid
+                      ? 'لطفاً در گام دوم تاریخ دقیق شمسی اطلاع از موضوع را وارد کنید.'
+                      : !prevInsuranceExpiryValid
+                      ? 'در گام سوم، با توجه به منقضی بودن بیمه خودرو/موتور، تاریخ دقیق انقضای بیمه‌نامه قبلی را وارد کنید.'
+                      : !citizenAddress.trim()
                       ? 'لطفاً نشانی محل سکونت خود را از سامانه سخا انتخاب یا به‌صورت دستی وارد کنید.'
                       : citizenPostal && !postalCheck.valid
                       ? 'لطفاً کد پستی ۱۰ رقمی معتبر وارد کنید.'
@@ -3264,31 +4101,42 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
             </div>
           </div>
         )}
+        </div>
       </div>
 
       {/* Fixed Bottom Navigation Footer */}
-      <footer className="sticky bottom-0 z-20 border-t border-slate-200 bg-white px-3 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-8">
-        <div className="mx-auto flex max-w-3xl items-center gap-2 sm:gap-2.5">
+      <footer
+        className={`sticky bottom-0 z-20 border-t px-3.5 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] ${
+          isSimple
+            ? 'border-slate-200/80 bg-white/95 backdrop-blur-md sm:px-6'
+            : 'border-slate-200 bg-white sm:px-8'
+        }`}
+      >
+        <div
+          className={`mx-auto flex items-center gap-2 sm:gap-2.5 ${
+            isSimple ? 'max-w-2xl' : 'max-w-3xl'
+          }`}
+        >
           <button
             type="button"
             onClick={() => {
               if (step > 1) {
-                setStep((s) => (s - 1) as 1 | 2 | 3 | 4 | 5);
+                goToWizardStep((step - 1) as 1 | 2 | 3 | 4 | 5);
               } else {
                 onExit();
               }
             }}
-            className="flex h-12 shrink-0 items-center justify-center gap-1 rounded-xl border border-slate-300 px-3 text-xs font-bold text-slate-700 transition hover:bg-slate-50 sm:px-4"
+            className="flex h-12 shrink-0 items-center justify-center gap-1 rounded-xl border border-slate-300 bg-white px-3.5 text-xs font-bold text-slate-700 transition hover:bg-slate-50 active:scale-[0.98] sm:px-4"
           >
             <ChevronRight className="h-4 w-4" />
-            <span>{step > 1 ? 'مرحله قبل' : 'بازگشت'}</span>
+            <span>{step > 1 ? 'قبلی' : 'بازگشت'}</span>
           </button>
 
           {step < 5 ? (
             <button
               type="button"
-              onClick={() => setStep((s) => (s + 1) as 1 | 2 | 3 | 4 | 5)}
-              className="flex h-12 flex-1 items-center justify-center gap-1.5 rounded-xl bg-[#1D5BF0] text-sm font-bold text-white shadow-sm transition hover:bg-[#174CD0]"
+              onClick={() => goToWizardStep((step + 1) as 1 | 2 | 3 | 4 | 5)}
+              className="flex h-12 flex-1 items-center justify-center gap-1.5 rounded-xl bg-[#1D5BF0] text-sm font-bold text-white shadow-xs transition hover:bg-[#174CD0] active:scale-[0.98]"
             >
               <span>مرحله بعد</span>
               <ChevronLeft className="h-4 w-4" />
@@ -3296,13 +4144,8 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
           ) : (
             <button
               type="button"
-              disabled={!pledged || !citizenAddress.trim() || Boolean(citizenPostal && !postalCheck.valid)}
               onClick={handleSubmit}
-              className={`flex h-12 flex-1 items-center justify-center gap-2 rounded-xl px-3 text-xs font-bold text-white shadow-sm transition sm:text-sm ${
-                pledged && citizenAddress.trim() && (!citizenPostal || postalCheck.valid)
-                  ? 'bg-emerald-600 hover:bg-emerald-700'
-                  : 'cursor-not-allowed bg-slate-300 text-slate-500'
-              }`}
+              className="flex h-12 flex-1 items-center justify-center gap-2 rounded-xl bg-emerald-600 px-3 text-xs font-bold text-white shadow-xs transition hover:bg-emerald-700 active:scale-[0.98] sm:text-sm"
             >
               <ShieldCheck className="h-4.5 w-4.5 shrink-0" />
               <span className="hidden sm:inline">تایید اولیه و ارسال پرونده به کلانتری</span>
@@ -3311,6 +4154,12 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
           )}
         </div>
       </footer>
+
+      <FaceCameraCaptureModal
+        open={showFaceCameraModal}
+        onClose={() => setShowFaceCameraModal(false)}
+        onCapture={handleFaceCaptured}
+      />
     </div>
   );
 };

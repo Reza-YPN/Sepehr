@@ -345,7 +345,7 @@ export function buildInitialTimeline(params: {
         title: `تایید اولیه کلانتری و ثبت نهایی پرونده`,
         unit: params.station,
         actionStatus: 'approved',
-        description: `پرونده توسط افسر نگهبان ${params.station} تایید اولیه شد، ثبت نهایی گردید و به ${params.targetUnit} ارجاع شد.`,
+        description: `پرونده توسط افسر ارجاع ${params.station} تایید اولیه شد، ثبت نهایی گردید و به ${params.targetUnit} ارجاع شد.`,
       },
     ];
   }

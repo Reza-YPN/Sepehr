@@ -7,11 +7,15 @@ export interface SepehrWizardDraft {
   activeCaseTitle: string;
   relatedCaseCodes: string[];
   forOther: boolean;
+  selfFacePhotoDataUrl?: string;
+  selfFacePhotoName?: string;
   otherPerson: {
     fullName: string;
     nationalId: string;
     birthDate: string;
     contactPhone: string;
+    facePhotoDataUrl?: string;
+    facePhotoName?: string;
   };
   otherVerified: boolean;
   step: 1 | 2 | 3 | 4 | 5;

@@ -478,37 +478,54 @@ export const CitizenStatementSheet: React.FC<CitizenStatementSheetProps> = ({
                   <div className="border-b border-slate-400 bg-slate-100 px-3 py-1 text-[10.5px] font-extrabold text-slate-900">
                     ۱. مشخصات هویتی و نشانی اظهارکننده
                   </div>
-                  <div className="grid grid-cols-3 divide-x divide-x-reverse divide-slate-300 border-b border-slate-300 text-[10px]">
-                    <div className="px-2.5 py-1.5">
-                      <span className="text-slate-500">نام و نام خانوادگی: </span>
-                      <strong className="font-bold text-slate-950">{signerName}</strong>
+                  <div className="flex items-stretch">
+                    <div className="min-w-0 flex-1">
+                      <div className="grid grid-cols-3 divide-x divide-x-reverse divide-slate-300 border-b border-slate-300 text-[10px]">
+                        <div className="px-2.5 py-1.5">
+                          <span className="text-slate-500">نام و نام خانوادگی: </span>
+                          <strong className="font-bold text-slate-950">{signerName}</strong>
+                        </div>
+                        <div className="px-2.5 py-1.5">
+                          <span className="text-slate-500">نام پدر: </span>
+                          <strong className="font-bold text-slate-950">{fatherName}</strong>
+                        </div>
+                        <div className="px-2.5 py-1.5">
+                          <span className="text-slate-500">کد ملی: </span>
+                          <strong className="tabular-nums font-bold text-slate-950">{nationalId}</strong>
+                        </div>
+                      </div>
+                      <div className="grid grid-cols-3 divide-x divide-x-reverse divide-slate-300 border-b border-slate-300 text-[10px]">
+                        <div className="px-2.5 py-1.5">
+                          <span className="text-slate-500">تاریخ تولد: </span>
+                          <strong className="tabular-nums font-bold text-slate-950">{birthDate}</strong>
+                        </div>
+                        <div className="px-2.5 py-1.5">
+                          <span className="text-slate-500">تلفن تماس: </span>
+                          <strong className="tabular-nums font-bold text-slate-950">{mobile}</strong>
+                        </div>
+                        <div className="px-2.5 py-1.5">
+                          <span className="text-slate-500">سمت: </span>
+                          <strong className="font-bold text-slate-950">{extractedMeta.roleLabel}</strong>
+                        </div>
+                      </div>
+                      <div className="px-2.5 py-1.5 text-[10px]">
+                        <span className="text-slate-500">نشانی محل سکونت: </span>
+                        <strong className="font-bold text-slate-950">{extractedMeta.address}</strong>
+                      </div>
                     </div>
-                    <div className="px-2.5 py-1.5">
-                      <span className="text-slate-500">نام پدر: </span>
-                      <strong className="font-bold text-slate-950">{fatherName}</strong>
-                    </div>
-                    <div className="px-2.5 py-1.5">
-                      <span className="text-slate-500">کد ملی: </span>
-                      <strong className="tabular-nums font-bold text-slate-950">{nationalId}</strong>
-                    </div>
-                  </div>
-                  <div className="grid grid-cols-3 divide-x divide-x-reverse divide-slate-300 border-b border-slate-300 text-[10px]">
-                    <div className="px-2.5 py-1.5">
-                      <span className="text-slate-500">تاریخ تولد: </span>
-                      <strong className="tabular-nums font-bold text-slate-950">{birthDate}</strong>
-                    </div>
-                    <div className="px-2.5 py-1.5">
-                      <span className="text-slate-500">تلفن تماس: </span>
-                      <strong className="tabular-nums font-bold text-slate-950">{mobile}</strong>
-                    </div>
-                    <div className="px-2.5 py-1.5">
-                      <span className="text-slate-500">سمت: </span>
-                      <strong className="font-bold text-slate-950">{extractedMeta.roleLabel}</strong>
-                    </div>
-                  </div>
-                  <div className="px-2.5 py-1.5 text-[10px]">
-                    <span className="text-slate-500">نشانی محل سکونت: </span>
-                    <strong className="font-bold text-slate-950">{extractedMeta.address}</strong>
+                    {trackedCase.beneficiary?.facePhotoDataUrl && (
+                      <div className="flex shrink-0 flex-col items-center justify-center border-r border-slate-300 bg-white px-2 py-1.5">
+                        <img
+                          src={trackedCase.beneficiary.facePhotoDataUrl}
+                          alt={`تصویر چهره ${beneficiaryName}`}
+                          referrerPolicy="no-referrer"
+                          className="h-16 w-14 border border-slate-300 object-cover"
+                        />
+                        <span className="mt-0.5 text-[7.5px] font-bold text-slate-600">
+                          {isOnBehalf ? 'چهره صاحب پرونده' : 'چهره متقاضی'}
+                        </span>
+                      </div>
+                    )}
                   </div>
                 </section>
 

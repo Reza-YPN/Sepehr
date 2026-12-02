@@ -141,6 +141,40 @@ export function validateSayadi(raw: string): { valid: boolean; message?: string 
   return { valid: true };
 }
 
+export function validatePersianDateInput(raw: string): { valid: boolean; message?: string } {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return { valid: false, message: 'وارد کردن تاریخ دقیق شمسی (مثلاً ۱۴۰۵/۰۹/۰۸) اجباری است.' };
+  }
+
+  const normalized = toEnglishDigits(trimmed);
+  const match = normalized.match(/(1[34]\d{2})[/\-](0?[1-9]|1[0-2])[/\-](0?[1-9]|[12]\d|3[01])/);
+
+  if (!match) {
+    if (trimmed.includes('امروز') || trimmed.includes('دیروز') || trimmed.includes('پریروز')) {
+      return {
+        valid: false,
+        message: 'به جای عبارات کلی مثل «امروز» یا «دیروز»، تاریخ دقیق شمسی را وارد کنید (مثلاً ۱۴۰۵/۰۹/۰۸).',
+      };
+    }
+    return {
+      valid: false,
+      message: 'لطفاً تاریخ دقیق شمسی را با قالب سال/ماه/روز وارد کنید (مثلاً ۱۴۰۵/۰۹/۰۸).',
+    };
+  }
+
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  if (month > 6 && day > 30) {
+    return { valid: false, message: 'روز واردشده برای نیمه دوم سال معتبر نیست.' };
+  }
+  if (month === 12 && day > 30) {
+    return { valid: false, message: 'روز واردشده برای ماه اسفند معتبر نیست.' };
+  }
+
+  return { valid: true };
+}
+
 const ONES = ['', 'یک', 'دو', 'سه', 'چهار', 'پنج', 'شش', 'هفت', 'هشت', 'نه'];
 const TEENS = [
   'ده',

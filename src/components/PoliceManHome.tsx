@@ -11,6 +11,7 @@ import {
   Wallet,
   RotateCw,
   LogOut,
+  ShieldCheck,
 } from 'lucide-react';
 import { SystemDateTimeBadge } from './SystemDateTimeBadge';
 import { useLiveSystemDateTime } from '../utils/dateTime';
@@ -18,6 +19,7 @@ import { useLiveSystemDateTime } from '../utils/dateTime';
 interface PoliceManHomeProps {
   onOpenSepehr: () => void;
   onOpenLogin: () => void;
+  onOpenOfficerPortal: () => void;
 }
 
 interface DummyServiceItem {
@@ -28,7 +30,11 @@ interface DummyServiceItem {
   renderIcon: () => React.ReactNode;
 }
 
-export const PoliceManHome: React.FC<PoliceManHomeProps> = ({ onOpenSepehr, onOpenLogin }) => {
+export const PoliceManHome: React.FC<PoliceManHomeProps> = ({
+  onOpenSepehr,
+  onOpenLogin,
+  onOpenOfficerPortal,
+}) => {
   const { date, timeShort } = useLiveSystemDateTime();
   // Exact 8 display-only icons matching the screenshot (Row 1 and Row 2 RTL)
   const dummyServices: DummyServiceItem[] = [
@@ -104,7 +110,17 @@ export const PoliceManHome: React.FC<PoliceManHomeProps> = ({ onOpenSepehr, onOp
 
         <div className="relative mx-auto mb-3.5 flex max-w-5xl flex-wrap items-center justify-between gap-2">
           <span className="text-[11px] font-semibold text-blue-100">سامانه جامع خدمات پلیس من</span>
-          <SystemDateTimeBadge variant="darkHeader" compact />
+          <div className="flex items-center gap-2">
+            <SystemDateTimeBadge variant="darkHeader" compact />
+            <button
+              type="button"
+              onClick={onOpenOfficerPortal}
+              className="inline-flex min-h-[32px] items-center gap-1.5 rounded-xl border border-white/25 bg-slate-900/45 px-2.5 py-1 text-[11px] font-bold text-white transition hover:bg-slate-900/70 whitespace-nowrap shrink-0"
+            >
+              <ShieldCheck className="h-3.5 w-3.5" />
+              <span>کارتابل مأمور</span>
+            </button>
+          </div>
         </div>
 
         <div className="relative mx-auto flex max-w-5xl items-center justify-between gap-2.5 sm:gap-3">

@@ -41,9 +41,16 @@ export const CasePrintSheet: React.FC<CasePrintSheetProps> = ({ trackedCase, onC
   const fatherName = trackedCase.submitter?.fatherName || 'حسین';
   const nationalId = toPersianDigits(trackedCase.beneficiary?.nationalId || '0081234567');
 
+  const isClosed = trackedCase.status === 'closed';
   const isWithdrawn = trackedCase.status === 'withdrawn';
   const isPreliminaryPending = trackedCase.preliminaryStatus === 'pending_station';
   const hasCerts = Boolean(trackedCase.certificates && trackedCase.certificates.length > 0);
+  const letterFromLabel = isClosed
+    ? `${citizenName} (کد ملی: ${nationalId})`
+    : trackedCase.station;
+  const letterToLabel = isClosed
+    ? `رئیس محترم ${trackedCase.station}`
+    : referralDestination;
   const caseSigId = useMemo(
     () => buildCaseSignatureId(trackedCase.trackingCode, trackedCase.station),
     [trackedCase.trackingCode, trackedCase.station]
@@ -63,8 +70,8 @@ export const CasePrintSheet: React.FC<CasePrintSheetProps> = ({ trackedCase, onC
 
   const qrPayload = [
     `FARAJA-SEPEHR:${trackedCase.trackingCode}`,
-    `FROM:${trackedCase.station}`,
-    `TO:${referralDestination}`,
+    `FROM:${letterFromLabel}`,
+    `TO:${letterToLabel}`,
     `TYPE:${trackedCase.caseTypeCode || 'MANUAL'}`,
     trackedCase.beneficiary?.nationalId ? `NID:${trackedCase.beneficiary.nationalId}` : '',
     `STATUS:${trackedCase.status}`,
@@ -260,12 +267,12 @@ export const CasePrintSheet: React.FC<CasePrintSheetProps> = ({ trackedCase, onC
                   <div className="grid grid-cols-2 gap-x-4 gap-y-1">
                     <div>
                       <span className="font-bold text-slate-600">از: </span>
-                      <strong className="font-extrabold text-slate-950">{trackedCase.station}</strong>
+                      <strong className="font-extrabold text-slate-950">{letterFromLabel}</strong>
                     </div>
                     <div>
                       <span className="font-bold text-slate-600">به: </span>
                       <strong className="font-extrabold text-[#1E3A8A]">
-                        {referralDestination}
+                        {letterToLabel}
                       </strong>
                     </div>
                     <div className="col-span-2 border-t border-slate-200 pt-1">
@@ -298,22 +305,56 @@ export const CasePrintSheet: React.FC<CasePrintSheetProps> = ({ trackedCase, onC
                 )}
 
                 {/* Formal Letter Body */}
-                <section className="mt-3 space-y-1.5 text-[11px] leading-[1.9] text-slate-900">
-                  <div className="font-extrabold text-slate-950">سلام علیکم؛</div>
-                  <p className="text-justify">
-                    با احترام، آقای / خانم{' '}
-                    <strong className="font-extrabold text-slate-950">{citizenName}</strong> فرزند{' '}
-                    <strong className="font-extrabold text-slate-950">{fatherName}</strong> دارای
-                    شماره ملی{' '}
-                    <strong className="tabular-nums font-extrabold text-slate-950">
-                      {nationalId}
-                    </strong>{' '}
-                    با توجه به اطلاعات و مستندات ثبت‌شده در کلانتری مجازی (سپهر)، جهت رسیدگی و اقدام
-                    مقتضی در خصوص{' '}
-                    <strong className="font-extrabold text-slate-950">«{trackedCase.title}»</strong>{' '}
-                    معرفی می‌گردد. خواهشمند است دستور فرمایید اقدامات و بررسی‌های لازم معمول و نتیجه
-                    را به این کلانتری اعلام نمایند.
-                  </p>
+                <section className="mt-3 flex items-start gap-3 text-[11px] leading-[1.9] text-slate-900">
+                  <div className="min-w-0 flex-1 space-y-1.5">
+                    <div className="font-extrabold text-slate-950">سلام علیکم؛</div>
+                    {isClosed ? (
+                      <p className="text-justify">
+                        با احترام، اینجانب{' '}
+                        <strong className="font-extrabold text-slate-950">{citizenName}</strong> فرزند{' '}
+                        <strong className="font-extrabold text-slate-950">{fatherName}</strong> دارای
+                        شماره ملی{' '}
+                        <strong className="tabular-nums font-extrabold text-slate-950">
+                          {nationalId}
+                        </strong>{' '}
+                        پیرو ثبت و پیگیری پرونده{' '}
+                        <strong className="font-extrabold text-slate-950">«{trackedCase.title}»</strong>{' '}
+                        در سامانه سپهر، ضمن تایید تکمیل مراحل رسیدگی
+                        {trackedCase.closingSummary ? ` (${trackedCase.closingSummary})` : ''}، مراتب
+                        اختتام پرونده را جهت درج در سوابق به استحضار رئیس محترم{' '}
+                        <strong className="font-extrabold text-slate-950">{trackedCase.station}</strong>{' '}
+                        می‌رساند.
+                      </p>
+                    ) : (
+                      <p className="text-justify">
+                        با احترام، آقای / خانم{' '}
+                        <strong className="font-extrabold text-slate-950">{citizenName}</strong> فرزند{' '}
+                        <strong className="font-extrabold text-slate-950">{fatherName}</strong> دارای
+                        شماره ملی{' '}
+                        <strong className="tabular-nums font-extrabold text-slate-950">
+                          {nationalId}
+                        </strong>{' '}
+                        با توجه به اطلاعات و مستندات ثبت‌شده در کلانتری مجازی (سپهر)، جهت رسیدگی و اقدام
+                        مقتضی در خصوص{' '}
+                        <strong className="font-extrabold text-slate-950">«{trackedCase.title}»</strong>{' '}
+                        معرفی می‌گردد. خواهشمند است دستور فرمایید اقدامات و بررسی‌های لازم معمول و نتیجه
+                        را به این کلانتری اعلام نمایند.
+                      </p>
+                    )}
+                  </div>
+                  {trackedCase.beneficiary?.facePhotoDataUrl && (
+                      <div className="shrink-0 border border-slate-400 bg-white p-1 text-center">
+                        <img
+                          src={trackedCase.beneficiary.facePhotoDataUrl}
+                          alt={`تصویر چهره ${citizenName}`}
+                          referrerPolicy="no-referrer"
+                          className="h-20 w-16 object-cover"
+                        />
+                        <div className="mt-0.5 text-[8px] font-bold text-slate-700">
+                          چهره احرازشده
+                        </div>
+                      </div>
+                    )}
                 </section>
 
                 {/* Smart Vehicle & Insurance Inquiry Block (if present) */}
@@ -340,7 +381,11 @@ export const CasePrintSheet: React.FC<CasePrintSheetProps> = ({ trackedCase, onC
                     <div className="px-2.5 py-1 text-[9.5px] font-bold text-slate-800">
                       {trackedCase.vehicleSmartInfo.insurance.hasInsurance
                         ? `بیمه‌نامه معتبر: ${trackedCase.vehicleSmartInfo.insurance.companyName} · شماره ${trackedCase.vehicleSmartInfo.insurance.policyNumber} (اعتبار تا ${trackedCase.vehicleSmartInfo.insurance.expiryDate})`
-                        : 'وضعیت بیمه مرکزی: فاقد بیمه‌نامه معتبر / فعال'}
+                        : `وضعیت بیمه مرکزی: فاقد بیمه‌نامه معتبر / منقضی‌شده${
+                            trackedCase.vehicleSmartInfo.insurance.previousExpiryDate
+                              ? ` · تاریخ انقضای بیمه‌نامه قبلی: ${trackedCase.vehicleSmartInfo.insurance.previousExpiryDate}`
+                              : ''
+                          }`}
                     </div>
                   </section>
                 )}

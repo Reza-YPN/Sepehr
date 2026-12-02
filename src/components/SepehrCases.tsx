@@ -54,6 +54,7 @@ import {
   getCaseStageVisualInfo,
   sortCasesNewestFirst,
 } from '../utils/caseStageLabels';
+import { isTheftInsuranceCase } from '../utils/sepehrRules';
 
 export type CasesViewMode =
   | 'menu'
@@ -64,6 +65,7 @@ export type CasesViewMode =
   | 'register_code';
 
 interface SepehrCasesProps {
+  simpleMode?: boolean;
   cases: SepehrTrackedCase[];
   viewMode: CasesViewMode;
   onChangeViewMode: (mode: CasesViewMode) => void;
@@ -82,6 +84,7 @@ interface SepehrCasesProps {
     certificateId: string,
     survey: CaseSurveyResponse
   ) => void;
+  onRequestTheftInsuranceCertificate?: (caseId: string, companyName: string) => void;
 }
 
 type CertificateCategoryFilter =
@@ -232,10 +235,31 @@ function getTimelineEventMeta(actionStatus: TimelineActionStatus): {
       };
     case 'transferred':
       return {
-        text: 'ارجاع به یگان تخصصی',
+        text: 'ارجاع به دایره یا یگان تخصصی',
         badgeCls: 'bg-violet-50 text-violet-800 border-violet-200',
         iconBg: 'bg-violet-600 text-white',
         icon: <ArrowLeftRight className="h-3.5 w-3.5" />,
+      };
+    case 'investigation':
+      return {
+        text: 'انجام تحقیقات اولیه',
+        badgeCls: 'bg-indigo-50 text-indigo-800 border-indigo-200',
+        iconBg: 'bg-indigo-600 text-white',
+        icon: <ClipboardList className="h-3.5 w-3.5" />,
+      };
+    case 'judicial_order':
+      return {
+        text: 'اخذ دستور مرجع قضایی',
+        badgeCls: 'bg-purple-50 text-purple-800 border-purple-200',
+        iconBg: 'bg-purple-600 text-white',
+        icon: <Scale className="h-3.5 w-3.5" />,
+      };
+    case 'return_and_action':
+      return {
+        text: 'عودت و اقدام (اجرای دستور قضایی)',
+        badgeCls: 'bg-teal-50 text-teal-800 border-teal-200',
+        iconBg: 'bg-teal-600 text-white',
+        icon: <Gavel className="h-3.5 w-3.5" />,
       };
     case 'judicial_referral':
       return {
@@ -289,7 +313,49 @@ function getTimelineEventMeta(actionStatus: TimelineActionStatus): {
   }
 }
 
+type CasePanelTab = 'progress' | 'history' | 'details' | 'certificates';
+
+const OrbitIconBadge: React.FC<{
+  active: boolean;
+  sizeCls?: string;
+  radiusCls?: string;
+  innerCls: string;
+  children: React.ReactNode;
+}> = ({ active, sizeCls = 'h-9 w-9', radiusCls = 'rounded-xl', innerCls, children }) => {
+  const innerActiveRadius =
+    radiusCls === 'rounded-2xl'
+      ? 'rounded-[14px]'
+      : radiusCls === 'rounded-lg'
+      ? 'rounded-[6px]'
+      : 'rounded-[10px]';
+
+  return (
+    <span
+      className={`relative inline-flex shrink-0 items-center justify-center overflow-hidden ${sizeCls} ${radiusCls} ${
+        active ? 'p-[2px] shadow-2xs' : ''
+      }`}
+    >
+      {active && (
+        <span
+          aria-hidden="true"
+          className={`pointer-events-none absolute inset-0 flex items-center justify-center overflow-hidden ${radiusCls}`}
+        >
+          <span className="sepehr-colorful-ring aspect-square min-h-[240%] min-w-[240%] shrink-0 rounded-full" />
+        </span>
+      )}
+      <span
+        className={`relative flex h-full w-full items-center justify-center ${
+          active ? innerActiveRadius : radiusCls
+        } ${innerCls}`}
+      >
+        {children}
+      </span>
+    </span>
+  );
+};
+
 export const SepehrCases: React.FC<SepehrCasesProps> = ({
+  simpleMode = false,
   cases,
   viewMode,
   onChangeViewMode,
@@ -300,11 +366,16 @@ export const SepehrCases: React.FC<SepehrCasesProps> = ({
   onReplyToQuestion,
   onSubmitCaseSurvey,
   onSubmitCertificateSurvey,
+  onRequestTheftInsuranceCertificate,
 }) => {
   const [filterText, setFilterText] = useState('');
   const [trackFilter, setTrackFilter] = useState<'all' | CaseTrackCategory>('all');
   const [expandedId, setExpandedId] = useState<string | null>(null);
-  const [detailTabs, setDetailTabs] = useState<Record<string, 'history' | 'details'>>({});
+  const [expandedCertKey, setExpandedCertKey] = useState<string | null>(null);
+  const [expandedInCaseCertKey, setExpandedInCaseCertKey] = useState<Record<string, string | null>>({});
+  const [activeCaseSection, setActiveCaseSection] = useState<Record<string, CasePanelTab | null>>({});
+  const [selectedStageByCase, setSelectedStageByCase] = useState<Record<string, number>>({});
+  const [insCompanyDrafts, setInsCompanyDrafts] = useState<Record<string, string>>({});
 
   // Certificates tab filter state
   const [certSearch, setCertSearch] = useState('');
@@ -451,9 +522,17 @@ export const SepehrCases: React.FC<SepehrCasesProps> = ({
     });
   }, [sortedAllCases, viewMode, filterText, trackFilter]);
 
+  const toggleCaseSection = (caseId: string, sec: CasePanelTab) => {
+    setActiveCaseSection((prev) => ({
+      ...prev,
+      [caseId]: prev[caseId] === sec ? null : sec,
+    }));
+  };
+
   const openCategoryList = (mode: CasesViewMode) => {
     onChangeViewMode(mode);
     setExpandedId(null); // Collapsed by default when opening any list
+    setExpandedCertKey(null);
     setFilterText('');
     setTrackFilter('all');
     setWithdrawTargetId(null);
@@ -468,11 +547,9 @@ export const SepehrCases: React.FC<SepehrCasesProps> = ({
 
   const handleManualSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const trimmedCode = manualCode.trim();
-    if (trimmedCode.length < 4) {
-      setFormError('لطفاً کد پرونده یا شماره رهگیری کلانتری را کامل وارد کنید.');
-      return;
-    }
+    const trimmedCode =
+      manualCode.trim() ||
+      `KL-۱۴۰۵-${toPersianDigits(Math.floor(100000 + Math.random() * 899999))}`;
 
     const pickedCase = SEPEHR_CASES.find((c) => c.code === manualCaseRef);
     const finalTitle =
@@ -539,118 +616,184 @@ export const SepehrCases: React.FC<SepehrCasesProps> = ({
   };
 
   return (
-    <div className="space-y-4">
-      {/* ======================== TOP UNIFIED FILTER BAR (INCLUDES "همه گواهی‌ها" TAB) ======================== */}
-      <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto rounded-2xl border border-slate-200 bg-white p-1.5 shadow-2xs">
-        <button
-          type="button"
-          onClick={() => openCategoryList('menu')}
-          className={`inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-xl px-3.5 text-xs font-bold transition ${
-            viewMode === 'menu'
-              ? 'bg-slate-900 text-white shadow-2xs'
-              : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+    <div className={simpleMode ? 'mx-auto max-w-3xl space-y-3.5' : 'space-y-4'}>
+      {/* ======================== TOP UNIFIED FILTER BAR ======================== */}
+      {(!simpleMode || viewMode !== 'menu') && (
+        <div
+          className={`no-scrollbar flex items-center gap-1.5 overflow-x-auto rounded-2xl border border-slate-200/90 bg-white p-2 ${
+            simpleMode ? '' : 'shadow-2xs'
           }`}
         >
-          <LayoutGrid className="h-4 w-4" />
-          <span>نمای بخش‌ها</span>
-        </button>
+          {[
+            ...(!simpleMode
+              ? [
+                  {
+                    id: 'menu' as CasesViewMode,
+                    label: 'نمای بخش‌ها',
+                    count: undefined as number | undefined,
+                    icon: <LayoutGrid className="h-4 w-4" />,
+                    activeBg: 'bg-slate-900 text-white',
+                    idleCls: 'text-slate-600 hover:bg-slate-100 hover:text-slate-900',
+                  },
+                ]
+              : []),
+            {
+              id: 'active' as CasesViewMode,
+              label: 'جاری',
+              count: counts.active,
+              icon: <FolderOpen className="h-4 w-4" />,
+              activeBg: 'bg-[#1D5BF0] text-white',
+              idleCls: 'text-slate-600 hover:bg-blue-50/70 hover:text-blue-800',
+            },
+            {
+              id: 'closed' as CasesViewMode,
+              label: 'مختومه',
+              count: counts.closed,
+              icon: <CheckCircle2 className="h-4 w-4" />,
+              activeBg: 'bg-emerald-600 text-white',
+              idleCls: 'text-slate-600 hover:bg-emerald-50/70 hover:text-emerald-800',
+            },
+            {
+              id: 'withdrawn' as CasesViewMode,
+              label: 'انصرافی',
+              count: counts.withdrawn,
+              icon: <Ban className="h-4 w-4" />,
+              activeBg: 'bg-rose-600 text-white',
+              idleCls: 'text-slate-600 hover:bg-rose-50/70 hover:text-rose-800',
+            },
+            {
+              id: 'certificates' as CasesViewMode,
+              label: 'گواهی‌ها',
+              count: counts.totalCerts,
+              icon: <Award className="h-4 w-4" />,
+              activeBg: 'bg-teal-600 text-white',
+              idleCls: 'text-teal-800 hover:bg-teal-50/80',
+            },
+            {
+              id: 'register_code' as CasesViewMode,
+              label: 'افزودن دستی',
+              count: undefined as number | undefined,
+              icon: <Hash className="h-4 w-4" />,
+              activeBg: 'bg-violet-600 text-white',
+              idleCls: 'text-slate-600 hover:bg-violet-50/70 hover:text-violet-800',
+            },
+          ].map((tab) => {
+            const isTabActive = viewMode === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => openCategoryList(tab.id)}
+                className={`inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-xl px-3 text-xs font-bold whitespace-nowrap transition sm:px-3.5 ${
+                  isTabActive ? `${tab.activeBg} shadow-2xs` : tab.idleCls
+                }`}
+              >
+                {tab.icon}
+                <span>{tab.label}</span>
+                {typeof tab.count === 'number' && (
+                  <span className="tabular-nums text-[11px] opacity-85">
+                    ({toPersianDigits(tab.count)})
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      )}
 
-        <button
-          type="button"
-          onClick={() => openCategoryList('active')}
-          className={`inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-xl px-3.5 text-xs font-bold transition ${
-            viewMode === 'active'
-              ? 'bg-[#1D5BF0] text-white shadow-2xs'
-              : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-          }`}
-        >
-          <FolderOpen className="h-4 w-4" />
-          <span>جاری</span>
-          <span
-            className={`tabular-nums rounded-md px-1.5 py-0.5 text-[10px] font-extrabold ${
-              viewMode === 'active' ? 'bg-white/20 text-white' : 'bg-blue-50 text-blue-700'
-            }`}
+      {/* ======================== 1. LANDING MENU ======================== */}
+      {viewMode === 'menu' && simpleMode && (
+        <div className="space-y-3">
+          {/* 4 Clean Square Tiles: Icon + Short Title + Unboxed Count */}
+          <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
+            <button
+              type="button"
+              onClick={() => openCategoryList('active')}
+              className="group flex min-h-[132px] flex-col items-center justify-center rounded-2xl border border-slate-200/80 bg-white p-4 text-center transition hover:border-blue-400 active:scale-[0.98]"
+            >
+              <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-blue-50 text-blue-700 transition group-hover:bg-[#1D5BF0] group-hover:text-white">
+                <FolderOpen className="h-6 w-6" />
+              </div>
+              <span className="mt-3 text-xs font-extrabold text-slate-900 sm:text-sm">
+                پرونده‌های جاری
+              </span>
+              <span className="tabular-nums mt-1 text-[11px] text-slate-500">
+                {toPersianDigits(counts.active)} پرونده
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => openCategoryList('closed')}
+              className="group flex min-h-[132px] flex-col items-center justify-center rounded-2xl border border-slate-200/80 bg-white p-4 text-center transition hover:border-emerald-400 active:scale-[0.98]"
+            >
+              <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-emerald-50 text-emerald-700 transition group-hover:bg-emerald-600 group-hover:text-white">
+                <CheckCircle2 className="h-6 w-6" />
+              </div>
+              <span className="mt-3 text-xs font-extrabold text-slate-900 sm:text-sm">
+                پرونده‌های مختومه
+              </span>
+              <span className="tabular-nums mt-1 text-[11px] text-slate-500">
+                {toPersianDigits(counts.closed)} پرونده
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => openCategoryList('withdrawn')}
+              className="group flex min-h-[132px] flex-col items-center justify-center rounded-2xl border border-slate-200/80 bg-white p-4 text-center transition hover:border-rose-400 active:scale-[0.98]"
+            >
+              <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-rose-50 text-rose-700 transition group-hover:bg-rose-600 group-hover:text-white">
+                <Ban className="h-6 w-6" />
+              </div>
+              <span className="mt-3 text-xs font-extrabold text-slate-900 sm:text-sm">
+                پرونده‌های انصرافی
+              </span>
+              <span className="tabular-nums mt-1 text-[11px] text-slate-500">
+                {toPersianDigits(counts.withdrawn)} پرونده
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => openCategoryList('certificates')}
+              className="group flex min-h-[132px] flex-col items-center justify-center rounded-2xl border border-slate-200/80 bg-white p-4 text-center transition hover:border-teal-400 active:scale-[0.98]"
+            >
+              <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-teal-50 text-teal-700 transition group-hover:bg-teal-600 group-hover:text-white">
+                <Award className="h-6 w-6" />
+              </div>
+              <span className="mt-3 text-xs font-extrabold text-slate-900 sm:text-sm">
+                همه گواهی‌ها
+              </span>
+              <span className="tabular-nums mt-1 text-[11px] text-slate-500">
+                {toPersianDigits(counts.issuedCerts)} صادرشده از {toPersianDigits(counts.totalCerts)}
+              </span>
+            </button>
+          </div>
+
+          {/* Single Compact Manual Case Registration Row */}
+          <button
+            type="button"
+            onClick={() => {
+              onChangeViewMode('register_code');
+              setFormError('');
+            }}
+            className="flex min-h-[54px] w-full items-center justify-between gap-2 rounded-2xl border border-slate-200/80 bg-white px-4 py-3 text-right transition hover:border-violet-400"
           >
-            {toPersianDigits(counts.active)}
-          </span>
-        </button>
+            <div className="flex items-center gap-2.5">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-violet-50 text-violet-700">
+                <Hash className="h-4.5 w-4.5" />
+              </div>
+              <span className="text-xs font-extrabold text-slate-900 sm:text-sm">
+                افزودن دستی پرونده
+              </span>
+            </div>
+            <ChevronLeft className="h-4 w-4 text-slate-400" />
+          </button>
+        </div>
+      )}
 
-        <button
-          type="button"
-          onClick={() => openCategoryList('closed')}
-          className={`inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-xl px-3.5 text-xs font-bold transition ${
-            viewMode === 'closed'
-              ? 'bg-emerald-600 text-white shadow-2xs'
-              : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-          }`}
-        >
-          <CheckCircle2 className="h-4 w-4" />
-          <span>مختومه</span>
-          <span
-            className={`tabular-nums rounded-md px-1.5 py-0.5 text-[10px] font-extrabold ${
-              viewMode === 'closed' ? 'bg-white/20 text-white' : 'bg-emerald-50 text-emerald-700'
-            }`}
-          >
-            {toPersianDigits(counts.closed)}
-          </span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => openCategoryList('withdrawn')}
-          className={`inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-xl px-3.5 text-xs font-bold transition ${
-            viewMode === 'withdrawn'
-              ? 'bg-rose-600 text-white shadow-2xs'
-              : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-          }`}
-        >
-          <Ban className="h-4 w-4" />
-          <span>انصرافی</span>
-          <span
-            className={`tabular-nums rounded-md px-1.5 py-0.5 text-[10px] font-extrabold ${
-              viewMode === 'withdrawn' ? 'bg-white/20 text-white' : 'bg-rose-50 text-rose-700'
-            }`}
-          >
-            {toPersianDigits(counts.withdrawn)}
-          </span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => openCategoryList('certificates')}
-          className={`inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-xl px-3.5 text-xs font-bold transition ${
-            viewMode === 'certificates'
-              ? 'bg-teal-600 text-white shadow-2xs'
-              : 'bg-teal-50/70 text-teal-800 hover:bg-teal-100/80'
-          }`}
-        >
-          <Award className="h-4 w-4" />
-          <span>همه گواهی‌ها</span>
-          <span
-            className={`tabular-nums rounded-md px-1.5 py-0.5 text-[10px] font-extrabold ${
-              viewMode === 'certificates' ? 'bg-white/20 text-white' : 'bg-white text-teal-800'
-            }`}
-          >
-            {toPersianDigits(counts.totalCerts)}
-          </span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => openCategoryList('register_code')}
-          className={`inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-xl px-3.5 text-xs font-bold transition ${
-            viewMode === 'register_code'
-              ? 'bg-violet-600 text-white shadow-2xs'
-              : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-          }`}
-        >
-          <Hash className="h-4 w-4" />
-          <span>افزودن دستی پرونده</span>
-        </button>
-      </div>
-
-      {/* ======================== 1. LOGO-CENTRIC 4-ICON LANDING MENU ======================== */}
-      {viewMode === 'menu' && (
+      {viewMode === 'menu' && !simpleMode && (
         <div className="space-y-4">
           {/* Top Overview Header */}
           <div className="rounded-3xl border border-slate-200 bg-white p-5 shadow-xs">
@@ -800,7 +943,45 @@ export const SepehrCases: React.FC<SepehrCasesProps> = ({
 
       {/* ======================== 2. ALL CERTIFICATES DEDICATED TAB VIEW ======================== */}
       {viewMode === 'certificates' && (
-        <div className="space-y-4">
+        <div className="space-y-3.5">
+          {simpleMode ? (
+            <div className="space-y-2.5">
+              <div className="relative">
+                <Search className="pointer-events-none absolute top-1/2 right-3.5 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                <input
+                  type="text"
+                  value={certSearch}
+                  onChange={(e) => setCertSearch(e.target.value)}
+                  placeholder="جستجوی گواهی..."
+                  className="h-11 w-full rounded-xl border border-slate-200 bg-white pr-10 pl-3 text-xs text-slate-900 placeholder:text-slate-400 focus:border-teal-600 focus:outline-none"
+                />
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {[
+                  { id: 'all', label: `همه (${toPersianDigits(counts.totalCerts)})` },
+                  { id: 'issued', label: `صادرشده (${toPersianDigits(counts.issuedCerts)})` },
+                  { id: 'pending', label: `در انتظار (${toPersianDigits(counts.pendingCerts)})` },
+                ].map((st) => (
+                  <button
+                    key={st.id}
+                    type="button"
+                    onClick={() => setCertStatusFilter(st.id as typeof certStatusFilter)}
+                    className={`min-h-[36px] rounded-xl px-3 text-xs font-bold transition ${
+                      certStatusFilter === st.id
+                        ? st.id === 'issued'
+                          ? 'bg-emerald-600 text-white'
+                          : st.id === 'pending'
+                          ? 'bg-amber-500 text-white'
+                          : 'bg-slate-900 text-white'
+                        : 'border border-slate-200 bg-white text-slate-600'
+                    }`}
+                  >
+                    {st.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : (
           <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs">
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <div className="flex items-center gap-3">
@@ -882,76 +1063,144 @@ export const SepehrCases: React.FC<SepehrCasesProps> = ({
               </div>
             </div>
           </div>
+          )}
 
           {filteredCertificates.length === 0 ? (
             <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-10 text-center">
               <p className="text-sm font-bold text-slate-700">
                 گواهی یا معرفی‌نامه‌ای مطابق این فیلتر پیدا نشد.
               </p>
-              <p className="mt-1 text-xs text-slate-500">
-                هنگام ثبت شکایت یا خدمت انتظامی می‌توانید در گام آخر، درخواست صدور گواهی مرتبط را فعال کنید.
-              </p>
+              {!simpleMode && (
+                <p className="mt-1 text-xs text-slate-500">
+                  هنگام ثبت شکایت یا خدمت انتظامی می‌توانید در گام آخر، درخواست صدور گواهی مرتبط را فعال کنید.
+                </p>
+              )}
             </div>
           ) : (
-            <div className="space-y-3">
+            <div className={simpleMode ? 'space-y-2.5' : 'space-y-3'}>
               {filteredCertificates.map(({ key, trackedCase, certificate }) => {
                 const isIssued = Boolean(certificate.issued);
                 const isReturned = trackedCase.preliminaryStatus === 'returned_to_citizen';
                 const isPendingStation = trackedCase.preliminaryStatus === 'pending_station';
+                const certOpen = expandedCertKey === key;
 
                 return (
                   <div
                     key={key}
-                    className={`overflow-hidden rounded-2xl border bg-white shadow-2xs transition ${
-                      isIssued ? 'border-emerald-200' : 'border-amber-200'
+                    className={`overflow-hidden rounded-2xl border bg-white transition ${
+                      certOpen
+                        ? isIssued
+                          ? 'border-emerald-400 shadow-sm ring-1 ring-emerald-200/70'
+                          : 'border-amber-400 shadow-sm ring-1 ring-amber-200/70'
+                        : isIssued
+                        ? 'border-slate-200/90 hover:border-emerald-300'
+                        : 'border-slate-200/90 hover:border-amber-300'
                     }`}
                   >
-                    <div className="flex items-stretch">
-                      <span
-                        className={`w-1.5 shrink-0 ${isIssued ? 'bg-emerald-500' : 'bg-amber-500'}`}
-                        aria-hidden="true"
-                      />
-                      <div className="flex flex-1 flex-col gap-3 p-4">
-                        {/* Top Badges */}
-                        <div className="flex flex-wrap items-center justify-between gap-2">
+                    {/* Clickable Slide Header Row */}
+                    <button
+                      type="button"
+                      onClick={() => setExpandedCertKey(certOpen ? null : key)}
+                      aria-expanded={certOpen}
+                      className={`flex min-h-[64px] w-full items-center justify-between gap-3 px-4 py-3 text-right transition ${
+                        certOpen
+                          ? isIssued
+                            ? 'bg-emerald-50/55'
+                            : 'bg-amber-50/55'
+                          : 'hover:bg-slate-50/70'
+                      }`}
+                    >
+                      <div className="flex min-w-0 flex-1 items-center gap-3">
+                        <OrbitIconBadge
+                          active={certOpen}
+                          sizeCls="h-10 w-10"
+                          radiusCls="rounded-xl"
+                          innerCls={
+                            isIssued
+                              ? certOpen
+                                ? 'bg-emerald-600 text-white'
+                                : 'bg-emerald-50 text-emerald-700'
+                              : certOpen
+                              ? 'bg-amber-500 text-white'
+                              : 'bg-amber-50 text-amber-700'
+                          }
+                        >
+                          <Award className="h-5 w-5" />
+                        </OrbitIconBadge>
+
+                        <div className="min-w-0 flex-1">
                           <div className="flex flex-wrap items-center gap-2">
-                            <span
-                              className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-extrabold ${
-                                isIssued
-                                  ? 'border-emerald-300 bg-emerald-50 text-emerald-900'
-                                  : 'border-amber-300 bg-amber-50 text-amber-950'
-                              }`}
-                            >
-                              <span
-                                className={`h-2 w-2 rounded-full ${
-                                  isIssued ? 'bg-emerald-600' : 'bg-amber-500'
-                                }`}
-                              />
-                              <span>
-                                {isIssued
-                                  ? 'صادرشده توسط کلانتری · آماده دریافت'
-                                  : isReturned
-                                  ? 'در انتظار پاسخ شما و تایید کلانتری'
-                                  : 'در انتظار تایید کلانتری جهت صدور'}
-                              </span>
+                            <span className="truncate text-xs font-extrabold text-slate-900 sm:text-sm">
+                              {certificate.title}
                             </span>
-
                             {certificate.certificateCode && (
-                              <span className="tabular-nums rounded-lg bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-700">
-                                شماره گواهی: {certificate.certificateCode}
-                              </span>
-                            )}
-
-                            {isIssued && certificate.survey && (
-                              <span className="inline-flex items-center gap-1 rounded-lg border border-teal-200 bg-teal-50 px-2 py-0.5 text-[10px] font-extrabold text-teal-800">
-                                <span role="img" aria-hidden="true">
-                                  {certificate.survey.emoji}
-                                </span>
-                                <span>{certificate.survey.ratingLabel}</span>
+                              <span className="tabular-nums text-[11px] font-bold text-slate-500">
+                                · شماره {certificate.certificateCode}
                               </span>
                             )}
                           </div>
+                          <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-slate-500">
+                            <span
+                              className={`font-bold ${
+                                isIssued ? 'text-emerald-700' : 'text-amber-700'
+                              }`}
+                            >
+                              {isIssued
+                                ? 'صادرشده · آماده دریافت'
+                                : isReturned
+                                ? 'در انتظار پاسخ تکمیلی شما'
+                                : 'در انتظار تایید کلانتری'}
+                            </span>
+                            <span aria-hidden="true">·</span>
+                            <span className="truncate">{trackedCase.title}</span>
+                            <span aria-hidden="true">·</span>
+                            <span className="tabular-nums">{trackedCase.trackingCode}</span>
+                          </div>
+                        </div>
+                      </div>
 
+                      <div className="flex shrink-0 items-center gap-2">
+                        <span
+                          className={`hidden text-[11px] font-bold sm:inline ${
+                            certOpen ? 'text-blue-700' : 'text-slate-500'
+                          }`}
+                        >
+                          {certOpen ? 'جمع‌کردن' : 'مشاهده گواهی'}
+                        </span>
+                        <span
+                          className={`flex h-8 w-8 items-center justify-center rounded-lg transition ${
+                            certOpen
+                              ? 'bg-white text-blue-700 shadow-2xs ring-1 ring-slate-200'
+                              : 'bg-slate-100 text-slate-500'
+                          }`}
+                        >
+                          <ChevronDown
+                            className={`h-4 w-4 transition-transform duration-200 ${
+                              certOpen ? 'rotate-180' : ''
+                            }`}
+                          />
+                        </span>
+                      </div>
+                    </button>
+
+                    {/* Slide-Reveal Certificate Content */}
+                    {certOpen && (
+                      <div className="sepehr-slide-reveal space-y-3 border-t border-slate-200/80 bg-gradient-to-b from-slate-50/60 to-white p-4">
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
+                          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                            {certificate.recipientAuthority && (
+                              <span>
+                                مرجع دریافت‌کننده:{' '}
+                                <strong className="text-slate-900">
+                                  {certificate.recipientAuthority}
+                                </strong>
+                              </span>
+                            )}
+                            <span className="inline-flex items-center gap-1">
+                              <Building2 className="h-3.5 w-3.5 text-slate-400" />
+                              <span>{trackedCase.station}</span>
+                            </span>
+                          </div>
                           <span className="tabular-nums inline-flex items-center gap-1 text-[11px] text-slate-500">
                             <Calendar className="h-3.5 w-3.5 text-slate-400" />
                             <span>
@@ -962,35 +1211,8 @@ export const SepehrCases: React.FC<SepehrCasesProps> = ({
                           </span>
                         </div>
 
-                        {/* Title + Parent Case Meta */}
-                        <div className="space-y-1">
-                          <h3 className="text-sm font-extrabold text-slate-900">
-                            {certificate.title}
-                          </h3>
-                          {certificate.recipientAuthority && (
-                            <p className="text-xs text-slate-600">
-                              مرجع دریافت‌کننده:{' '}
-                              <strong className="text-slate-900">
-                                {certificate.recipientAuthority}
-                              </strong>
-                            </p>
-                          )}
-                          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-0.5 text-[11px] text-slate-500">
-                            <span className="inline-flex items-center gap-1 font-semibold text-blue-800">
-                              <FolderOpen className="h-3.5 w-3.5" />
-                              <span>پرونده مرتبط: {trackedCase.title}</span>
-                            </span>
-                            <span className="tabular-nums">کد: {trackedCase.trackingCode}</span>
-                            <span className="inline-flex items-center gap-1">
-                              <Building2 className="h-3.5 w-3.5 text-slate-400" />
-                              <span>{trackedCase.station}</span>
-                            </span>
-                          </div>
-                        </div>
-
-                        {/* Summary Lines */}
                         {certificate.summaryLines && certificate.summaryLines.length > 0 && (
-                          <div className="flex flex-wrap gap-x-4 gap-y-1 rounded-xl bg-slate-50 px-3 py-2 text-[11px] text-slate-600">
+                          <div className="flex flex-wrap gap-x-4 gap-y-1.5 rounded-xl border border-slate-200/80 bg-white px-3.5 py-2.5 text-[11px] text-slate-600">
                             {certificate.summaryLines.map((line, lIdx) => (
                               <span key={lIdx}>
                                 {line.label}:{' '}
@@ -1000,16 +1222,13 @@ export const SepehrCases: React.FC<SepehrCasesProps> = ({
                           </div>
                         )}
 
-                        {/* Actions */}
-                        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                           <div className="flex flex-wrap items-center gap-2">
                             {isIssued ? (
                               <button
                                 type="button"
-                                onClick={() =>
-                                  setCertificateTarget({ trackedCase, certificate })
-                                }
-                                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white shadow-2xs transition hover:bg-emerald-700"
+                                onClick={() => setCertificateTarget({ trackedCase, certificate })}
+                                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white shadow-2xs transition hover:bg-emerald-700"
                               >
                                 <Award className="h-4 w-4" />
                                 <span>مشاهده، چاپ و دانلود گواهی</span>
@@ -1018,7 +1237,7 @@ export const SepehrCases: React.FC<SepehrCasesProps> = ({
                               <button
                                 type="button"
                                 onClick={() => onApprovePreliminary(trackedCase.id)}
-                                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-blue-600 px-3.5 py-2 text-xs font-bold text-white shadow-2xs transition hover:bg-blue-700"
+                                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-[#1D5BF0] px-4 py-2 text-xs font-bold text-white shadow-2xs transition hover:bg-[#1649C7]"
                               >
                                 <ShieldCheck className="h-4 w-4" />
                                 <span>ثبت تایید کلانتری و صدور گواهی</span>
@@ -1027,7 +1246,7 @@ export const SepehrCases: React.FC<SepehrCasesProps> = ({
                               <button
                                 type="button"
                                 onClick={() => jumpToParentCase(trackedCase)}
-                                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-amber-600 px-3.5 py-2 text-xs font-bold text-white shadow-2xs transition hover:bg-amber-700"
+                                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-amber-600 px-4 py-2 text-xs font-bold text-white shadow-2xs transition hover:bg-amber-700"
                               >
                                 <Send className="h-3.5 w-3.5" />
                                 <span>تکمیل پاسخ برای صدور گواهی</span>
@@ -1038,14 +1257,13 @@ export const SepehrCases: React.FC<SepehrCasesProps> = ({
                           <button
                             type="button"
                             onClick={() => jumpToParentCase(trackedCase)}
-                            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 transition hover:bg-slate-50"
+                            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-1.5 text-xs font-bold text-slate-700 transition hover:bg-slate-50"
                           >
                             <ExternalLink className="h-3.5 w-3.5" />
                             <span>مشاهده پرونده مرتبط</span>
                           </button>
                         </div>
 
-                        {/* Optional Short Emoji Survey for Issued Certificate */}
                         {isIssued && (
                           <CaseSatisfactionSurvey
                             variant="certificate"
@@ -1062,7 +1280,7 @@ export const SepehrCases: React.FC<SepehrCasesProps> = ({
                           />
                         )}
                       </div>
-                    </div>
+                    )}
                   </div>
                 );
               })}
@@ -1258,8 +1476,47 @@ export const SepehrCases: React.FC<SepehrCasesProps> = ({
 
       {/* ======================== 4. RECORD LIST VIEW (ACTIVE / CLOSED / WITHDRAWN) ======================== */}
       {(viewMode === 'active' || viewMode === 'closed' || viewMode === 'withdrawn') && (
-        <div className="space-y-4">
+        <div className={simpleMode ? 'space-y-3' : 'space-y-4'}>
           {/* Section Title Banner + Search + Track Filter */}
+          {simpleMode ? (
+            <div className="space-y-2.5">
+              <div className="relative">
+                <Search className="pointer-events-none absolute top-1/2 right-3.5 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                <input
+                  type="text"
+                  value={filterText}
+                  onChange={(e) => setFilterText(e.target.value)}
+                  placeholder="جستجو با کد، عنوان یا کلانتری..."
+                  className="h-11 w-full rounded-xl border border-slate-200 bg-white pr-10 pl-3 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none"
+                />
+              </div>
+
+              {viewMode === 'active' && (
+                <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5">
+                  {[
+                    { id: 'all', label: 'همه' },
+                    { id: 'complaint', label: 'شکایت' },
+                    { id: 'judicial_order', label: 'احکام قضایی' },
+                    { id: 'judicial_referral', label: 'مرجوعه قضایی' },
+                    { id: 'police_service', label: 'خدمات انتظامی' },
+                  ].map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setTrackFilter(opt.id as typeof trackFilter)}
+                      className={`min-h-[36px] shrink-0 rounded-xl px-3 text-xs font-bold transition ${
+                        trackFilter === opt.id
+                          ? 'bg-[#1D5BF0] text-white'
+                          : 'border border-slate-200 bg-white text-slate-600'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          ) : (
           <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs">
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <div className="flex items-center gap-3">
@@ -1344,6 +1601,7 @@ export const SepehrCases: React.FC<SepehrCasesProps> = ({
               </div>
             )}
           </div>
+          )}
 
           {/* Single-Column Newest-First Collapsible Records */}
           {visibleList.length === 0 ? (
@@ -1355,49 +1613,156 @@ export const SepehrCases: React.FC<SepehrCasesProps> = ({
                   ? 'هنوز پرونده مختومه‌ای ثبت نشده است.'
                   : 'هیچ پرونده انصرافی وجود ندارد.'}
               </p>
-              <p className="mt-1 text-xs text-slate-500">
-                می‌توانید از بخش ثبت شکایت یا خدمات انتظامی درخواست جدید ثبت کنید یا پرونده حضوری را به‌صورت دستی اضافه نمایید.
-              </p>
+              {!simpleMode && (
+                <p className="mt-1 text-xs text-slate-500">
+                  می‌توانید از بخش ثبت شکایت یا خدمات انتظامی درخواست جدید ثبت کنید یا پرونده حضوری را به‌صورت دستی اضافه نمایید.
+                </p>
+              )}
             </div>
           ) : (
-            <div className="space-y-3">
+            <div className={simpleMode ? 'space-y-2' : 'space-y-3'}>
               {visibleList.map((item) => {
                 const isExpanded = expandedId === item.id;
                 const visual = getCaseStageVisualInfo(item);
                 const timelineEvents = item.timeline || [];
-                const activeDetailTab = detailTabs[item.id] || 'history';
+                const activeSection = activeCaseSection[item.id] ?? null;
 
                 const requestedCerts = (item.certificates || []).filter(
                   (c) => c.requested !== false
                 );
                 const issuedCerts = requestedCerts.filter((c) => c.issued);
                 const pendingCerts = requestedCerts.filter((c) => !c.issued);
+                const hasCertSection =
+                  requestedCerts.length > 0 ||
+                  (isTheftInsuranceCase(item.caseTypeCode, item.relatedCaseCodes) &&
+                    item.status !== 'withdrawn');
 
                 return (
                   <article
                     key={item.id}
-                    className={`overflow-hidden rounded-2xl border bg-white shadow-2xs transition ${
+                    className={`overflow-hidden rounded-2xl border bg-white transition ${
                       visual.isReturned
-                        ? 'border-amber-300 ring-1 ring-amber-200'
+                        ? 'border-amber-300'
                         : isExpanded
-                        ? 'border-blue-300 shadow-sm'
-                        : 'border-slate-200 hover:border-slate-300'
+                        ? 'border-blue-400 shadow-sm ring-1 ring-blue-100'
+                        : 'border-slate-200/80 hover:border-slate-300'
                     }`}
                   >
                     {/* COLLAPSED / ALWAYS-VISIBLE RECORD HEADER ROW (CLICK TO EXPAND) */}
+                    {simpleMode ? (
+                      <button
+                        type="button"
+                        onClick={() => setExpandedId(isExpanded ? null : item.id)}
+                        aria-expanded={isExpanded}
+                        className={`flex min-h-[64px] w-full items-center justify-between gap-2.5 px-3.5 py-3 text-right transition focus:outline-none ${
+                          isExpanded ? 'bg-blue-50/35' : 'hover:bg-slate-50/70'
+                        }`}
+                      >
+                        <div className="flex min-w-0 flex-1 items-center gap-3">
+                          <OrbitIconBadge
+                            active={false}
+                            sizeCls="h-10 w-10"
+                            radiusCls="rounded-xl"
+                            innerCls={
+                              visual.isReturned
+                                ? 'bg-amber-50 text-amber-700'
+                                : item.status === 'closed'
+                                ? 'bg-emerald-50 text-emerald-700'
+                                : item.status === 'withdrawn'
+                                ? 'bg-rose-50 text-rose-700'
+                                : isExpanded
+                                ? 'bg-[#1D5BF0] text-white'
+                                : 'bg-blue-50 text-blue-700'
+                            }
+                          >
+                            {visual.isReturned ? (
+                              <AlertTriangle className="h-4.5 w-4.5" />
+                            ) : item.status === 'closed' ? (
+                              <CheckCircle2 className="h-4.5 w-4.5" />
+                            ) : item.status === 'withdrawn' ? (
+                              <Ban className="h-4.5 w-4.5" />
+                            ) : (
+                              <FolderOpen className="h-4.5 w-4.5" />
+                            )}
+                          </OrbitIconBadge>
+                          <div className="min-w-0 flex-1">
+                            <div className="truncate text-xs font-extrabold text-slate-900 sm:text-sm">
+                              {item.title}
+                            </div>
+                            <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500">
+                              <span
+                                className={
+                                  visual.isReturned
+                                    ? 'font-bold text-amber-700'
+                                    : item.status === 'closed'
+                                    ? 'font-semibold text-emerald-700'
+                                    : item.status === 'withdrawn'
+                                    ? 'font-semibold text-rose-700'
+                                    : 'font-semibold text-blue-700'
+                                }
+                              >
+                                {visual.primaryLabel}
+                              </span>
+                              <span aria-hidden="true">·</span>
+                              <span className="tabular-nums">{item.trackingCode}</span>
+                              {issuedCerts.length > 0 && (
+                                <>
+                                  <span aria-hidden="true">·</span>
+                                  <span className="font-semibold text-teal-700">
+                                    {toPersianDigits(issuedCerts.length)} گواهی آماده
+                                  </span>
+                                </>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+
+                        <ChevronDown
+                          className={`h-4.5 w-4.5 shrink-0 text-slate-400 transition-transform ${
+                            isExpanded ? 'rotate-180 text-blue-600' : ''
+                          }`}
+                        />
+                      </button>
+                    ) : (
                     <button
                       type="button"
                       onClick={() => setExpandedId(isExpanded ? null : item.id)}
                       aria-expanded={isExpanded}
-                      className="flex w-full items-stretch text-right transition hover:bg-slate-50/70 focus:outline-none"
+                      className={`flex w-full items-stretch text-right transition focus:outline-none ${
+                        isExpanded ? 'bg-blue-50/35' : 'hover:bg-slate-50/70'
+                      }`}
                     >
-                      {/* Vibrant Right-Side Stage Accent Bar */}
-                      <span className={`w-1.5 shrink-0 ${visual.dotCls}`} aria-hidden="true" />
-
                       <div className="flex flex-1 flex-col gap-2.5 p-4">
                         {/* Top Row: Dynamic Colorful Stage Label + Track Tag + Quick Alerts */}
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div className="flex flex-wrap items-center gap-2">
+                            <OrbitIconBadge
+                              active={false}
+                              sizeCls="h-7 w-7"
+                              radiusCls="rounded-lg"
+                              innerCls={
+                                visual.isReturned
+                                  ? 'bg-amber-100 text-amber-700'
+                                  : item.status === 'closed'
+                                  ? 'bg-emerald-100 text-emerald-700'
+                                  : item.status === 'withdrawn'
+                                  ? 'bg-rose-100 text-rose-700'
+                                  : isExpanded
+                                  ? 'bg-[#1D5BF0] text-white'
+                                  : 'bg-blue-100 text-blue-700'
+                              }
+                            >
+                              {visual.isReturned ? (
+                                <AlertTriangle className="h-3.5 w-3.5" />
+                              ) : item.status === 'closed' ? (
+                                <CheckCircle2 className="h-3.5 w-3.5" />
+                              ) : item.status === 'withdrawn' ? (
+                                <Ban className="h-3.5 w-3.5" />
+                              ) : (
+                                <FolderOpen className="h-3.5 w-3.5" />
+                              )}
+                            </OrbitIconBadge>
+
                             <span
                               className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-extrabold ${visual.labelCls}`}
                             >
@@ -1535,18 +1900,21 @@ export const SepehrCases: React.FC<SepehrCasesProps> = ({
                               })}
                             </div>
                             <span className="tabular-nums text-[10px] font-bold text-slate-500">
-                              مرحله {toPersianDigits(visual.activeIdx + 1)} از ۵
+                              مرحله {toPersianDigits(visual.activeIdx + 1)} از{' '}
+                              {toPersianDigits(visual.nodes.length)}
                             </span>
                           </div>
                         </div>
                       </div>
                     </button>
+                    )}
 
                     {/* ======================== EXPANDED CASE RECORD CONTENT ======================== */}
                     {isExpanded && (
                       <div className="space-y-4 border-t border-slate-200 bg-slate-50/70 p-4 sm:p-5">
                         {((item.relatedCaseTitles && item.relatedCaseTitles.length > 0) ||
-                          (item.beneficiary && !item.beneficiary.isSelf)) && (
+                          (item.beneficiary &&
+                            (!item.beneficiary.isSelf || Boolean(item.beneficiary.facePhotoDataUrl)))) && (
                           <div className="flex flex-wrap gap-2">
                             {item.relatedCaseTitles && item.relatedCaseTitles.length > 0 && (
                               <div className="inline-flex items-center gap-1.5 rounded-xl border border-blue-200 bg-blue-50 px-3 py-1.5 text-[11px] font-bold text-blue-800">
@@ -1554,120 +1922,385 @@ export const SepehrCases: React.FC<SepehrCasesProps> = ({
                                 <span>موضوعات همراه: {item.relatedCaseTitles.join('، ')}</span>
                               </div>
                             )}
-                            {item.beneficiary && !item.beneficiary.isSelf && (
-                              <div className="inline-flex items-center gap-1.5 rounded-xl border border-amber-200 bg-amber-50 px-3 py-1.5 text-[11px] font-bold text-amber-900">
-                                <UserCheck className="h-3.5 w-3.5 shrink-0 text-amber-700" />
-                                <span>
-                                  ثبت‌شده برای: {item.beneficiary.fullName} (کد ملی:{' '}
-                                  <span className="tabular-nums">
-                                    {toPersianDigits(item.beneficiary.nationalId)}
-                                  </span>
-                                  )
-                                </span>
+                            {item.beneficiary &&
+                              (!item.beneficiary.isSelf ||
+                                Boolean(item.beneficiary.facePhotoDataUrl)) && (
+                              <div className="flex w-full flex-wrap items-center gap-3 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2.5 text-[11px] font-bold text-amber-950">
+                                {item.beneficiary.facePhotoDataUrl && (
+                                  <img
+                                    src={item.beneficiary.facePhotoDataUrl}
+                                    alt={`تصویر چهره ${item.beneficiary.fullName}`}
+                                    referrerPolicy="no-referrer"
+                                    className="h-12 w-12 shrink-0 rounded-xl border border-amber-300 bg-white object-cover"
+                                  />
+                                )}
+                                <div className="min-w-0 flex-1 space-y-0.5">
+                                  <div className="flex items-center gap-1.5">
+                                    <UserCheck className="h-3.5 w-3.5 shrink-0 text-amber-700" />
+                                    <span>
+                                      {!item.beneficiary.isSelf
+                                        ? `ثبت‌شده برای: ${item.beneficiary.fullName}`
+                                        : `احراز هویت متقاضی: ${item.beneficiary.fullName}`}{' '}
+                                      (کد ملی:{' '}
+                                      <span className="tabular-nums">
+                                        {toPersianDigits(item.beneficiary.nationalId)}
+                                      </span>
+                                      )
+                                    </span>
+                                  </div>
+                                  <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[10px] font-medium text-amber-800">
+                                    {item.beneficiary.birthDate && (
+                                      <span className="tabular-nums">
+                                        تاریخ تولد: {toPersianDigits(item.beneficiary.birthDate)}
+                                      </span>
+                                    )}
+                                    {item.beneficiary.contactPhone && (
+                                      <span className="tabular-nums">
+                                        تلفن: {toPersianDigits(item.beneficiary.contactPhone)}
+                                      </span>
+                                    )}
+                                    {item.beneficiary.facePhotoDataUrl && (
+                                      <span className="font-bold text-emerald-700">
+                                        تصویر چهره با دوربین ثبت و احراز شده است
+                                      </span>
+                                    )}
+                                  </div>
+                                </div>
                               </div>
                             )}
                           </div>
                         )}
 
-                        {/* A. FULL COLORFUL 5-STEP CASE PROGRESS ("روند پرونده") WITH LIVE WAITING STATUS ACROSS */}
-                        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs">
-                          <div className="mb-4 flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2.5">
-                            <div className="flex items-center gap-2">
-                              <Sparkles className="h-4 w-4 text-blue-600" />
-                              <h4 className="text-xs font-extrabold text-slate-900">
-                                روند پرونده
-                              </h4>
-                            </div>
-                            <span
-                              className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-extrabold ${visual.waitingForCls}`}
-                            >
-                              <Clock className="h-3.5 w-3.5 shrink-0" />
-                              <span>{visual.waitingForLabel}</span>
+                        {/* INTERACTIVE COLOR-CODED ACCORDION TABS (CLICK TO SLIDE OPEN / CLICK AGAIN TO COLLAPSE) */}
+                        <div className="space-y-2.5">
+                          <div className="flex flex-wrap items-center justify-between gap-1.5 px-0.5 text-[11px] text-slate-500">
+                            <span className="font-bold text-slate-700">
+                              بخش‌های پرونده (برای باز و بسته شدن روی هر تب بزنید)
                             </span>
-                          </div>
-
-                          <div className="no-scrollbar overflow-x-auto pb-1">
-                            <div className="relative flex min-w-[540px] items-start justify-between pt-1">
-                              {visual.nodes.map((node, idx) => {
-                                const completed = idx < visual.activeIdx || visual.isClosed;
-                                const current = idx === visual.activeIdx && !visual.isClosed;
-                                const accentStyle = getAccentNodeClasses(node.accent);
-                                const connectorFilled =
-                                  idx < visual.activeIdx || visual.isClosed;
-
-                                return (
-                                  <React.Fragment key={node.id}>
-                                    <div className="relative z-10 flex w-[108px] shrink-0 flex-col items-center text-center">
-                                      <div
-                                        className={`flex h-10 w-10 items-center justify-center rounded-2xl border-2 shadow-2xs transition ${
-                                          current
-                                            ? accentStyle.activeBg
-                                            : completed
-                                            ? accentStyle.doneBg
-                                            : 'border-slate-200 bg-slate-50 text-slate-400'
-                                        }`}
-                                      >
-                                        {completed && !current ? (
-                                          <Check className="h-4.5 w-4.5 stroke-[2.75]" />
-                                        ) : (
-                                          renderStageIcon(node.icon, 'h-4.5 w-4.5')
-                                        )}
-                                      </div>
-
-                                      <span
-                                        className={`mt-2 text-[11px] leading-snug font-extrabold ${
-                                          current
-                                            ? accentStyle.text
-                                            : completed
-                                            ? 'text-slate-800'
-                                            : 'text-slate-400'
-                                        }`}
-                                      >
-                                        {node.label}
-                                      </span>
-
-                                      <span className="mt-0.5 text-[10px] leading-tight text-slate-500">
-                                        {node.sublabel}
-                                      </span>
-
-                                      {node.date && (completed || current) && (
-                                        <span className="tabular-nums mt-1 rounded-md bg-slate-100 px-1.5 py-0.5 text-[9px] font-bold text-slate-600">
-                                          {node.date}
-                                        </span>
-                                      )}
-                                    </div>
-
-                                    {idx < visual.nodes.length - 1 && (
-                                      <div className="mt-4.5 flex flex-1 items-center px-1">
-                                        <div
-                                          className={`h-1.5 w-full rounded-full transition-all ${
-                                            connectorFilled
-                                              ? 'bg-gradient-to-l from-sky-500 via-indigo-500 to-emerald-500'
-                                              : 'bg-slate-200'
-                                          }`}
-                                        />
-                                      </div>
-                                    )}
-                                  </React.Fragment>
-                                );
-                              })}
-                            </div>
+                            {activeSection && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setActiveCaseSection((prev) => ({ ...prev, [item.id]: null }))
+                                }
+                                className="inline-flex items-center gap-1 font-bold text-blue-700 hover:underline"
+                              >
+                                <ChevronUp className="h-3.5 w-3.5" />
+                                <span>بستن تب بازشده</span>
+                              </button>
+                            )}
                           </div>
 
                           <div
-                            className={`mt-3.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-xs ${visual.labelCls}`}
+                            className={`grid gap-2 ${
+                              hasCertSection ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-3'
+                            }`}
                           >
-                            <div className="flex items-center gap-2 font-bold">
-                              <span
-                                className={`h-2.5 w-2.5 shrink-0 rounded-full ${visual.dotCls}`}
-                              />
-                              <span>{visual.stageHint}</span>
-                            </div>
-                            <span className="text-[11px] font-semibold opacity-90">
-                              مرجع اولیه: {item.station}
-                            </span>
+                            {[
+                              {
+                                id: 'progress' as CasePanelTab,
+                                title: 'روند پرونده',
+                                subtitle: `مرحله ${toPersianDigits(visual.activeIdx + 1)} از ${toPersianDigits(
+                                  visual.nodes.length
+                                )}`,
+                                icon: <Layers className="h-4 w-4" />,
+                                activeCardCls:
+                                  'border-blue-400 bg-gradient-to-b from-blue-50 to-white text-blue-950 shadow-xs',
+                                idleIconCls: 'bg-blue-50 text-blue-700',
+                                activeIconCls: 'bg-[#1D5BF0] text-white',
+                              },
+                              {
+                                id: 'history' as CasePanelTab,
+                                title: 'تاریخچه',
+                                subtitle: `${toPersianDigits(timelineEvents.length)} رویداد ثبت‌شده`,
+                                icon: <History className="h-4 w-4" />,
+                                activeCardCls:
+                                  'border-violet-400 bg-gradient-to-b from-violet-50 to-white text-violet-950 shadow-xs',
+                                idleIconCls: 'bg-violet-50 text-violet-700',
+                                activeIconCls: 'bg-violet-600 text-white',
+                              },
+                              {
+                                id: 'details' as CasePanelTab,
+                                title: 'جزئیات',
+                                subtitle: 'فرم و مشخصات کامل',
+                                icon: <ClipboardList className="h-4 w-4" />,
+                                activeCardCls:
+                                  'border-cyan-400 bg-gradient-to-b from-cyan-50 to-white text-cyan-950 shadow-xs',
+                                idleIconCls: 'bg-cyan-50 text-cyan-700',
+                                activeIconCls: 'bg-cyan-600 text-white',
+                              },
+                              ...(hasCertSection
+                                ? [
+                                    {
+                                      id: 'certificates' as CasePanelTab,
+                                      title: 'گواهی‌ها',
+                                      subtitle:
+                                        requestedCerts.length > 0
+                                          ? `${toPersianDigits(issuedCerts.length)} از ${toPersianDigits(
+                                              requestedCerts.length
+                                            )} صادرشده`
+                                          : item.judicialConfirmed
+                                          ? 'بیمه سرقت فعال است'
+                                          : 'در انتظار مرجوعه قضایی',
+                                      icon: <Award className="h-4 w-4" />,
+                                      activeCardCls:
+                                        'border-emerald-400 bg-gradient-to-b from-emerald-50 to-white text-emerald-950 shadow-xs',
+                                      idleIconCls: 'bg-emerald-50 text-emerald-700',
+                                      activeIconCls: 'bg-emerald-600 text-white',
+                                    },
+                                  ]
+                                : []),
+                            ].map((tab) => {
+                              const isTabOpen = activeSection === tab.id;
+                              return (
+                                <div
+                                  key={tab.id}
+                                  className={`relative overflow-hidden rounded-2xl transition ${
+                                    isTabOpen ? 'p-[2px] shadow-xs' : ''
+                                  }`}
+                                >
+                                  {isTabOpen && (
+                                    <span
+                                      aria-hidden="true"
+                                      className="pointer-events-none absolute inset-0 flex items-center justify-center overflow-hidden rounded-2xl"
+                                    >
+                                      <span className="sepehr-colorful-ring aspect-square min-h-[320%] min-w-[320%] shrink-0 rounded-full" />
+                                    </span>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() => toggleCaseSection(item.id, tab.id)}
+                                    aria-expanded={isTabOpen}
+                                    className={`group relative flex w-full items-center justify-between gap-2 p-2.5 text-right transition sm:p-3 ${
+                                      isTabOpen
+                                        ? `rounded-[14px] bg-white ${tab.activeCardCls.replace(/border-[^\s]+/g, '')}`
+                                        : 'rounded-2xl border border-slate-200 bg-white text-slate-800 hover:border-slate-300 hover:bg-slate-50/70'
+                                    }`}
+                                  >
+                                    <div className="flex min-w-0 items-center gap-2.5">
+                                      <OrbitIconBadge
+                                        active={false}
+                                        sizeCls="h-9 w-9"
+                                        radiusCls="rounded-xl"
+                                        innerCls={isTabOpen ? tab.activeIconCls : tab.idleIconCls}
+                                      >
+                                        {tab.icon}
+                                      </OrbitIconBadge>
+                                      <div className="min-w-0">
+                                        <div className="truncate text-xs font-extrabold">
+                                          {tab.title}
+                                        </div>
+                                        <div className="tabular-nums truncate text-[10px] text-slate-500">
+                                          {tab.subtitle}
+                                        </div>
+                                      </div>
+                                    </div>
+                                    <ChevronDown
+                                      className={`h-4 w-4 shrink-0 text-slate-400 transition-transform duration-200 ${
+                                        isTabOpen ? 'rotate-180 text-slate-800' : ''
+                                      }`}
+                                    />
+                                  </button>
+                                </div>
+                              );
+                            })}
                           </div>
                         </div>
+
+                        {/* A. INTERACTIVE 7-STAGE PROGRESS TAB (COLLAPSIBLE WITH SLIDE) */}
+                        {activeSection === 'progress' &&
+                        (() => {
+                          const rawSelected = selectedStageByCase[item.id];
+                          const inspectedIdx = Math.min(
+                            Math.max(
+                              typeof rawSelected === 'number' ? rawSelected : visual.activeIdx,
+                              0
+                            ),
+                            visual.nodes.length - 1
+                          );
+                          const inspectedNode = visual.nodes[inspectedIdx];
+                          const inspectedDone =
+                            inspectedIdx < visual.activeIdx || visual.isClosed;
+                          const inspectedCurrent =
+                            inspectedIdx === visual.activeIdx && !visual.isClosed;
+
+                          return (
+                            <div className="sepehr-slide-reveal rounded-2xl border border-blue-200 bg-white p-4 shadow-2xs">
+                              <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2.5">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <Sparkles className="h-4 w-4 text-blue-600" />
+                                  <h4 className="text-xs font-extrabold text-slate-900">
+                                    روند پرونده ({toPersianDigits(visual.nodes.length)} مرحله)
+                                  </h4>
+                                  <span className="text-[10px] font-medium text-slate-400">
+                                    · برای مشاهده جزئیات هر مرحله روی آن بزنید یا به چپ و راست اسکرول کنید
+                                  </span>
+                                </div>
+                                <span
+                                  className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-extrabold ${visual.waitingForCls}`}
+                                >
+                                  <Clock className="h-3.5 w-3.5 shrink-0" />
+                                  <span>{visual.waitingForLabel}</span>
+                                </span>
+                              </div>
+
+                              <div className="overflow-x-auto pb-2">
+                                <div className="relative flex min-w-[880px] items-start justify-between px-1 pt-2">
+                                  {visual.nodes.map((node, idx) => {
+                                    const completed = idx < visual.activeIdx || visual.isClosed;
+                                    const current = idx === visual.activeIdx && !visual.isClosed;
+                                    const isInspected = idx === inspectedIdx;
+                                    const accentStyle = getAccentNodeClasses(node.accent);
+                                    const connectorFilled =
+                                      idx < visual.activeIdx || visual.isClosed;
+
+                                    return (
+                                      <React.Fragment key={node.id}>
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            setSelectedStageByCase((prev) => ({
+                                              ...prev,
+                                              [item.id]: idx,
+                                            }))
+                                          }
+                                          aria-pressed={isInspected}
+                                          className={`group relative z-10 flex w-[112px] shrink-0 flex-col items-center rounded-2xl p-1.5 text-center transition focus:outline-none ${
+                                            isInspected
+                                              ? 'bg-blue-50/80 ring-1 ring-blue-300'
+                                              : 'hover:bg-slate-50'
+                                          }`}
+                                        >
+                                          <OrbitIconBadge
+                                            active={isInspected || current}
+                                            sizeCls="h-10 w-10"
+                                            radiusCls="rounded-2xl"
+                                            innerCls={`border-2 shadow-2xs transition ${
+                                              current
+                                                ? accentStyle.activeBg
+                                                : completed
+                                                ? accentStyle.doneBg
+                                                : 'border-slate-200 bg-slate-50 text-slate-400 group-hover:border-slate-300'
+                                            }`}
+                                          >
+                                            {completed && !current ? (
+                                              <Check className="h-4.5 w-4.5 stroke-[2.75]" />
+                                            ) : (
+                                              renderStageIcon(node.icon, 'h-4.5 w-4.5')
+                                            )}
+                                          </OrbitIconBadge>
+
+                                          <span className="mt-1.5 text-[9px] font-bold text-slate-400">
+                                            مرحله {toPersianDigits(node.stepNumber)}
+                                          </span>
+
+                                          <span
+                                            className={`mt-0.5 text-[11px] leading-snug font-extrabold ${
+                                              current
+                                                ? accentStyle.text
+                                                : completed
+                                                ? 'text-slate-800'
+                                                : isInspected
+                                                ? 'text-blue-900'
+                                                : 'text-slate-500'
+                                            }`}
+                                          >
+                                            {node.label}
+                                          </span>
+
+                                          <span className="mt-0.5 text-[10px] leading-tight text-slate-500">
+                                            {node.sublabel}
+                                          </span>
+
+                                          {node.date && (completed || current) && (
+                                            <span className="tabular-nums mt-1 rounded-md bg-slate-100 px-1.5 py-0.5 text-[9px] font-bold text-slate-600">
+                                              {node.date}
+                                            </span>
+                                          )}
+                                        </button>
+
+                                        {idx < visual.nodes.length - 1 && (
+                                          <div className="mt-6 flex min-w-[20px] flex-1 items-center px-1">
+                                            <div
+                                              className={`h-1.5 w-full rounded-full transition-all ${
+                                                connectorFilled
+                                                  ? 'bg-gradient-to-l from-sky-500 via-indigo-500 to-emerald-500'
+                                                  : 'bg-slate-200'
+                                              }`}
+                                            />
+                                          </div>
+                                        )}
+                                      </React.Fragment>
+                                    );
+                                  })}
+                                </div>
+                              </div>
+
+                              {/* Clickable Stage Details Panel */}
+                              {inspectedNode && (
+                                <div className="mt-3 rounded-xl border border-blue-200/80 bg-blue-50/45 p-3.5 text-xs">
+                                  <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <div className="flex flex-wrap items-center gap-2">
+                                      <span className="rounded-md bg-blue-600 px-2 py-0.5 text-[10px] font-extrabold text-white">
+                                        مرحله {toPersianDigits(inspectedNode.stepNumber)} از{' '}
+                                        {toPersianDigits(visual.nodes.length)}
+                                      </span>
+                                      <span className="font-extrabold text-slate-900">
+                                        {inspectedNode.detailTitle}
+                                      </span>
+                                    </div>
+                                    <span
+                                      className={`rounded-lg border px-2 py-0.5 text-[10px] font-extrabold ${
+                                        inspectedCurrent
+                                          ? 'border-blue-300 bg-white text-blue-800'
+                                          : inspectedDone
+                                          ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                                          : 'border-slate-200 bg-white text-slate-600'
+                                      }`}
+                                    >
+                                      {inspectedCurrent
+                                        ? 'مرحله فعلی پرونده'
+                                        : inspectedDone
+                                        ? 'انجام‌شده'
+                                        : 'در نوبت مراحل آتی'}
+                                    </span>
+                                  </div>
+                                  <p className="mt-2 leading-relaxed text-slate-700">
+                                    {inspectedNode.detailText}
+                                  </p>
+                                  <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-500">
+                                    <span>
+                                      مرجع و اقدام‌کننده:{' '}
+                                      <strong className="text-slate-800">
+                                        {inspectedNode.actorLabel}
+                                      </strong>
+                                    </span>
+                                    {inspectedNode.date && (
+                                      <span className="tabular-nums">
+                                        تاریخ ثبت: <strong>{inspectedNode.date}</strong>
+                                        {inspectedNode.time ? ` · ساعت ${inspectedNode.time}` : ''}
+                                      </span>
+                                    )}
+                                  </div>
+                                </div>
+                              )}
+
+                              <div
+                                className={`mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-xs ${visual.labelCls}`}
+                              >
+                                <div className="flex items-center gap-2 font-bold">
+                                  <span
+                                    className={`h-2.5 w-2.5 shrink-0 rounded-full ${visual.dotCls}`}
+                                  />
+                                  <span>{visual.stageHint}</span>
+                                </div>
+                                <span className="text-[11px] font-semibold opacity-90">
+                                  مرجع اولیه: {item.station}
+                                </span>
+                              </div>
+                            </div>
+                          );
+                        })()}
 
                         {/* A2. CONTEXTUAL OPTIONAL EMOJI SURVEY (CLOSED / WITHDRAWN / IN-PROGRESS) */}
                         {item.status === 'closed' && (
@@ -1739,8 +2372,9 @@ export const SepehrCases: React.FC<SepehrCasesProps> = ({
                               <button
                                 type="button"
                                 onClick={() => {
-                                  const txt = (replyDrafts[item.id] || '').trim();
-                                  if (!txt) return;
+                                  const txt =
+                                    (replyDrafts[item.id] || '').trim() ||
+                                    'پاسخ و توضیحات تکمیلی شاکی ثبت و ارسال گردید.';
                                   onReplyToQuestion(item.id, txt);
                                   setReplyDrafts((prev) => ({ ...prev, [item.id]: '' }));
                                 }}
@@ -1775,340 +2409,500 @@ export const SepehrCases: React.FC<SepehrCasesProps> = ({
                           </div>
                         )}
 
-                        {/* C. CERTIFICATES SECTION DIRECTLY UNDER THE CASE */}
-                        {requestedCerts.length > 0 && (
-                          <div className="rounded-2xl border border-emerald-200 bg-white p-4 shadow-2xs">
-                            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                              <div className="flex items-center gap-2 text-xs font-extrabold text-emerald-900">
-                                <Award className="h-4.5 w-4.5 text-emerald-600" />
-                                <span>گواهی‌ها و معرفی‌نامه‌های مرتبط با این پرونده</span>
-                              </div>
-                              <span className="text-[10px] font-bold text-slate-500">
-                                {issuedCerts.length > 0
-                                  ? 'تایید کلانتری انجام شد · آماده مشاهده و چاپ'
-                                  : 'در انتظار تایید کلانتری جهت صدور گواهی'}
-                              </span>
-                            </div>
-
-                            <div className="space-y-2.5">
-                              {issuedCerts.map((cert) => (
+                        {/* C. CERTIFICATES & THEFT INSURANCE TAB PANEL (SLIDE-REVEAL & COLLAPSIBLE) */}
+                        {activeSection === 'certificates' && (
+                          <div className="sepehr-slide-reveal space-y-3 rounded-2xl border border-emerald-200 bg-white p-4 shadow-2xs">
+                            {isTheftInsuranceCase(item.caseTypeCode, item.relatedCaseCodes) &&
+                              !(item.certificates || []).some(
+                                (c) => c.id === 'CERT-INSURANCE' && c.requested !== false
+                              ) &&
+                              item.status !== 'withdrawn' && (
                                 <div
-                                  key={cert.id}
-                                  className="space-y-2.5 rounded-xl border border-emerald-200 bg-emerald-50/70 p-3.5"
+                                  className={`rounded-xl border p-3.5 ${
+                                    item.judicialConfirmed
+                                      ? 'border-emerald-200 bg-emerald-50/60'
+                                      : 'border-slate-200 bg-slate-50/90'
+                                  }`}
                                 >
-                                  <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                                    <div className="space-y-1">
-                                      <div className="flex flex-wrap items-center gap-2">
-                                        <span className="text-xs font-extrabold text-emerald-950">
-                                          {cert.title}
-                                        </span>
-                                        <span className="rounded-md bg-emerald-600 px-2 py-0.5 text-[10px] font-bold text-white">
-                                          صادر شد
-                                        </span>
-                                        {cert.certificateCode && (
-                                          <span className="tabular-nums text-[10px] font-bold text-emerald-800">
-                                            شماره گواهی: {cert.certificateCode}
+                                  {!item.judicialConfirmed ? (
+                                    <div className="flex items-start gap-3">
+                                      <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-slate-200 text-slate-600">
+                                        <Lock className="h-4.5 w-4.5" />
+                                      </div>
+                                      <div className="space-y-1 text-xs">
+                                        <div className="font-extrabold text-slate-800">
+                                          درخواست گواهی بیمه سرقت (قفل تا تایید مرجع قضایی)
+                                        </div>
+                                        <p className="leading-relaxed text-slate-600">
+                                          امکان ثبت درخواست گواهی بیمه سرقت تنها پس از بررسی و تایید پرونده توسط قوه قضاییه (ثبت وضعیت مرجوعه قضایی و تایید در مرحله ۶) فعال می‌گردد.
+                                        </p>
+                                      </div>
+                                    </div>
+                                  ) : (
+                                    <div className="space-y-3">
+                                      <div className="flex flex-wrap items-center justify-between gap-2">
+                                        <div className="flex items-center gap-2 text-xs font-extrabold text-emerald-950">
+                                          <ShieldCheck className="h-4.5 w-4.5 text-emerald-600" />
+                                          <span>
+                                            تایید مرجع قضایی ثبت شد · درخواست گواهی بیمه سرقت فعال است
+                                          </span>
+                                        </div>
+                                        {item.judicialConfirmedAt && (
+                                          <span className="tabular-nums text-[10px] font-bold text-emerald-700">
+                                            تاریخ تایید قضایی: {item.judicialConfirmedAt}
                                           </span>
                                         )}
                                       </div>
-                                      {cert.recipientAuthority && (
-                                        <div className="text-[11px] text-emerald-900">
-                                          مرجع دریافت‌کننده:{' '}
-                                          <strong>{cert.recipientAuthority}</strong>
-                                        </div>
-                                      )}
-                                      {cert.summaryLines && cert.summaryLines.length > 0 && (
-                                        <div className="flex flex-wrap gap-x-4 gap-y-1 pt-0.5 text-[11px] text-slate-700">
-                                          {cert.summaryLines.map((line, lIdx) => (
-                                            <span key={lIdx}>
-                                              {line.label}:{' '}
-                                              <strong className="text-slate-900">
-                                                {line.value}
-                                              </strong>
-                                            </span>
+                                      <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                                        <select
+                                          value={
+                                            insCompanyDrafts[item.id] ??
+                                            item.vehicleSmartInfo?.insurance?.companyName ??
+                                            'بیمه ایران'
+                                          }
+                                          onChange={(e) =>
+                                            setInsCompanyDrafts((prev) => ({
+                                              ...prev,
+                                              [item.id]: e.target.value,
+                                            }))
+                                          }
+                                          className="h-10 flex-1 rounded-xl border border-emerald-300 bg-white px-3 text-xs font-bold text-slate-900 focus:border-emerald-600 focus:outline-none"
+                                        >
+                                          {[
+                                            'بیمه ایران',
+                                            'بیمه آسیا',
+                                            'بیمه دانا',
+                                            'بیمه البرز',
+                                            'بیمه پارسیان',
+                                            'بیمه پاسارگاد',
+                                            'بیمه ملت',
+                                            'بیمه سرمد',
+                                            'سایر شرکت‌های بیمه',
+                                          ].map((co) => (
+                                            <option key={co} value={co}>
+                                              {co}
+                                            </option>
                                           ))}
-                                        </div>
-                                      )}
+                                        </select>
+                                        {onRequestTheftInsuranceCertificate && (
+                                          <button
+                                            type="button"
+                                            onClick={() => {
+                                              const chosenCo =
+                                                insCompanyDrafts[item.id] ??
+                                                item.vehicleSmartInfo?.insurance?.companyName ??
+                                                'بیمه ایران';
+                                              onRequestTheftInsuranceCertificate(item.id, chosenCo);
+                                            }}
+                                            className="inline-flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-4 text-xs font-extrabold text-white shadow-2xs transition hover:bg-emerald-700"
+                                          >
+                                            <Award className="h-4 w-4" />
+                                            <span>ثبت درخواست گواهی بیمه سرقت</span>
+                                          </button>
+                                        )}
+                                      </div>
                                     </div>
-
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        setCertificateTarget({ trackedCase: item, certificate: cert })
-                                      }
-                                      className="inline-flex min-h-[40px] shrink-0 items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-emerald-700"
-                                    >
-                                      <Award className="h-4 w-4" />
-                                      <span>مشاهده و دریافت گواهی</span>
-                                      <ChevronLeft className="h-3.5 w-3.5" />
-                                    </button>
-                                  </div>
-
-                                  <CaseSatisfactionSurvey
-                                    variant="certificate"
-                                    caseTitle={item.title}
-                                    station={item.station}
-                                    trackingCode={item.trackingCode}
-                                    subjectName={cert.title}
-                                    existingSurvey={cert.survey}
-                                    compact
-                                    dismissible
-                                    onSubmit={(survey) =>
-                                      onSubmitCertificateSurvey(item.id, cert.id, survey)
-                                    }
-                                  />
+                                  )}
                                 </div>
-                              ))}
+                              )}
 
-                              {pendingCerts.map((cert) => (
-                                <div
-                                  key={cert.id}
-                                  className="flex flex-col gap-2 rounded-xl border border-amber-200 bg-amber-50/70 p-3 text-xs sm:flex-row sm:items-center sm:justify-between"
-                                >
-                                  <div>
-                                    <div className="font-extrabold text-amber-950">{cert.title}</div>
-                                    <p className="mt-0.5 text-[11px] text-amber-800">
-                                      درخواست شما ثبت شده است؛ پس از تایید کلانتری، دکمه دریافت این گواهی در همین بخش فعال می‌شود.
-                                    </p>
+                            {requestedCerts.length > 0 && (
+                              <>
+                                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2">
+                                  <div className="flex items-center gap-2 text-xs font-extrabold text-emerald-900">
+                                    <Award className="h-4.5 w-4.5 text-emerald-600" />
+                                    <span>گواهی‌ها و معرفی‌نامه‌های مرتبط (برای مشاهده روی هر مورد بزنید)</span>
                                   </div>
-                                  <span className="shrink-0 rounded-lg border border-amber-300 bg-white px-2.5 py-1 text-[10px] font-bold text-amber-800">
-                                    در انتظار تایید کلانتری
+                                  <span className="text-[10px] font-bold text-slate-500">
+                                    {issuedCerts.length > 0
+                                      ? 'تایید کلانتری انجام شد · آماده مشاهده و چاپ'
+                                      : 'در انتظار تایید کلانتری جهت صدور گواهی'}
                                   </span>
                                 </div>
-                              ))}
-                            </div>
-                          </div>
-                        )}
 
-                        {/* D. BEAUTIFIED DETAILS & CHRONOLOGICAL HISTORY PANEL */}
-                        <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xs">
-                          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 bg-slate-50/80 px-4 py-2.5">
-                            <div className="flex items-center gap-1.5">
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setDetailTabs((prev) => ({ ...prev, [item.id]: 'history' }))
-                                }
-                                className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-xl px-3 text-xs font-bold transition ${
-                                  activeDetailTab === 'history'
-                                    ? 'bg-white text-blue-700 shadow-2xs ring-1 ring-slate-200'
-                                    : 'text-slate-600 hover:text-slate-900'
-                                }`}
-                              >
-                                <History className="h-3.5 w-3.5" />
-                                <span>
-                                  تاریخچه و روند پرونده ({toPersianDigits(timelineEvents.length)})
-                                </span>
-                              </button>
-
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setDetailTabs((prev) => ({ ...prev, [item.id]: 'details' }))
-                                }
-                                className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-xl px-3 text-xs font-bold transition ${
-                                  activeDetailTab === 'details'
-                                    ? 'bg-white text-blue-700 shadow-2xs ring-1 ring-slate-200'
-                                    : 'text-slate-600 hover:text-slate-900'
-                                }`}
-                              >
-                                <ClipboardList className="h-3.5 w-3.5" />
-                                <span>جزئیات و اطلاعات ثبت‌شده</span>
-                              </button>
-                            </div>
-
-                            <span className="tabular-nums text-[11px] font-semibold text-slate-500">
-                              ثبت اولیه: {item.createdAt}
-                            </span>
-                          </div>
-
-                          {activeDetailTab === 'history' && (
-                            <div className="p-4 sm:p-5">
-                              <div className="mb-4 grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-                                <div className="rounded-xl border border-slate-200 bg-slate-50/80 px-3 py-2.5 text-[11px]">
-                                  <div className="text-slate-500">وضعیت تایید کلانتری</div>
-                                  <div className="mt-0.5 font-extrabold text-slate-900">
-                                    {visual.isPendingPrelim
-                                      ? 'در انتظار تایید افسر نگهبان'
-                                      : visual.isWithdrawn
-                                      ? 'انصراف ثبت‌شده'
-                                      : 'تایید و ثبت نهایی در کلانتری'}
-                                  </div>
-                                </div>
-                                <div className="rounded-xl border border-slate-200 bg-slate-50/80 px-3 py-2.5 text-[11px]">
-                                  <div className="text-slate-500">یگان و مرجع فعلی</div>
-                                  <div className="mt-0.5 font-extrabold text-blue-800">
-                                    {item.currentUnit || item.station}
-                                  </div>
-                                </div>
-                                <div className="rounded-xl border border-slate-200 bg-slate-50/80 px-3 py-2.5 text-[11px]">
-                                  <div className="text-slate-500">برگشت برای سوال تکمیلی</div>
-                                  <div
-                                    className={`mt-0.5 font-extrabold ${
-                                      visual.isReturned ? 'text-amber-700' : 'text-emerald-700'
-                                    }`}
-                                  >
-                                    {visual.isReturned ? 'بله · منتظر پاسخ شما' : 'خیر · تکمیل است'}
-                                  </div>
-                                </div>
-                              </div>
-
-                              {timelineEvents.length === 0 ? (
-                                <p className="py-4 text-center text-xs text-slate-500">
-                                  هنوز رویدادی در تاریخچه این پرونده ثبت نشده است.
-                                </p>
-                              ) : (
-                                <div className="relative space-y-3 pr-9">
-                                  <div
-                                    className="absolute top-3 bottom-3 right-3.5 w-0.5 rounded-full bg-gradient-to-b from-sky-300 via-indigo-300 to-emerald-300"
-                                    aria-hidden="true"
-                                  />
-
-                                  {timelineEvents.map((ev) => {
-                                    const meta = getTimelineEventMeta(ev.actionStatus);
+                                <div className="space-y-2">
+                                  {issuedCerts.map((cert) => {
+                                    const inCertOpen = expandedInCaseCertKey[item.id] === cert.id;
                                     return (
-                                      <div key={ev.id} className="relative">
-                                        <span
-                                          className={`absolute top-2.5 -right-9 flex h-7 w-7 items-center justify-center rounded-xl shadow-xs ring-4 ring-white ${meta.iconBg}`}
+                                      <div
+                                        key={cert.id}
+                                        className={`overflow-hidden rounded-xl border transition ${
+                                          inCertOpen
+                                            ? 'border-emerald-400 bg-emerald-50/50 shadow-2xs'
+                                            : 'border-emerald-200 bg-emerald-50/25 hover:border-emerald-300'
+                                        }`}
+                                      >
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            setExpandedInCaseCertKey((prev) => ({
+                                              ...prev,
+                                              [item.id]: inCertOpen ? null : cert.id,
+                                            }))
+                                          }
+                                          aria-expanded={inCertOpen}
+                                          className="flex w-full items-center justify-between gap-2.5 p-3 text-right"
                                         >
-                                          {meta.icon}
-                                        </span>
-
-                                        <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-3.5 transition hover:border-slate-300 hover:bg-white">
-                                          <div className="flex flex-wrap items-center justify-between gap-2">
-                                            <div className="flex flex-wrap items-center gap-2">
-                                              <h5 className="text-xs font-extrabold text-slate-900">
-                                                {ev.title}
-                                              </h5>
-                                              <span
-                                                className={`rounded-md border px-2 py-0.5 text-[10px] font-bold ${meta.badgeCls}`}
-                                              >
-                                                {meta.text}
-                                              </span>
+                                          <div className="flex min-w-0 items-center gap-2.5">
+                                            <OrbitIconBadge
+                                              active={inCertOpen}
+                                              sizeCls="h-8 w-8"
+                                              radiusCls="rounded-lg"
+                                              innerCls={
+                                                inCertOpen
+                                                  ? 'bg-emerald-600 text-white'
+                                                  : 'bg-emerald-100 text-emerald-800'
+                                              }
+                                            >
+                                              <Award className="h-4 w-4" />
+                                            </OrbitIconBadge>
+                                            <div className="min-w-0">
+                                              <div className="truncate text-xs font-extrabold text-emerald-950">
+                                                {cert.title}
+                                              </div>
+                                              <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[10px] font-bold text-emerald-700">
+                                                <span>صادر شد</span>
+                                                {cert.certificateCode && (
+                                                  <span className="tabular-nums text-emerald-800">
+                                                    · شماره گواهی: {cert.certificateCode}
+                                                  </span>
+                                                )}
+                                              </div>
                                             </div>
-                                            <span className="tabular-nums inline-flex items-center gap-1 text-[10px] font-semibold text-slate-500">
-                                              <Clock className="h-3 w-3" />
-                                              {ev.date} · ساعت {ev.time}
-                                            </span>
                                           </div>
+                                          <ChevronDown
+                                            className={`h-4 w-4 shrink-0 text-emerald-700 transition-transform duration-200 ${
+                                              inCertOpen ? 'rotate-180' : ''
+                                            }`}
+                                          />
+                                        </button>
 
-                                          <div className="mt-1.5 inline-flex items-center gap-1 rounded-md bg-white px-2 py-0.5 text-[10px] font-bold text-slate-700 ring-1 ring-slate-200">
-                                            <Building2 className="h-3 w-3 text-slate-400" />
-                                            <span>{ev.unit}</span>
+                                        {inCertOpen && (
+                                          <div className="sepehr-slide-reveal space-y-3 border-t border-emerald-200/80 bg-white/90 p-3.5">
+                                            {cert.recipientAuthority && (
+                                              <div className="text-[11px] text-emerald-900">
+                                                مرجع دریافت‌کننده:{' '}
+                                                <strong>{cert.recipientAuthority}</strong>
+                                              </div>
+                                            )}
+                                            {cert.summaryLines && cert.summaryLines.length > 0 && (
+                                              <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-slate-700">
+                                                {cert.summaryLines.map((line, lIdx) => (
+                                                  <span key={lIdx}>
+                                                    {line.label}:{' '}
+                                                    <strong className="text-slate-900">
+                                                      {line.value}
+                                                    </strong>
+                                                  </span>
+                                                ))}
+                                              </div>
+                                            )}
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                setCertificateTarget({ trackedCase: item, certificate: cert })
+                                              }
+                                              className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-emerald-700"
+                                            >
+                                              <Award className="h-4 w-4" />
+                                              <span>مشاهده و دریافت گواهی</span>
+                                              <ChevronLeft className="h-3.5 w-3.5" />
+                                            </button>
+
+                                            <CaseSatisfactionSurvey
+                                              variant="certificate"
+                                              caseTitle={item.title}
+                                              station={item.station}
+                                              trackingCode={item.trackingCode}
+                                              subjectName={cert.title}
+                                              existingSurvey={cert.survey}
+                                              compact
+                                              dismissible
+                                              onSubmit={(survey) =>
+                                                onSubmitCertificateSurvey(item.id, cert.id, survey)
+                                              }
+                                            />
                                           </div>
+                                        )}
+                                      </div>
+                                    );
+                                  })}
 
-                                          <p className="mt-2 text-xs leading-relaxed text-slate-600">
-                                            {ev.description}
-                                          </p>
-
-                                          {ev.questionFromStation && (
-                                            <div className="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-950">
-                                              <strong>سوال کلانتری: </strong>
-                                              {ev.questionFromStation}
+                                  {pendingCerts.map((cert) => {
+                                    const inCertOpen = expandedInCaseCertKey[item.id] === cert.id;
+                                    return (
+                                      <div
+                                        key={cert.id}
+                                        className="overflow-hidden rounded-xl border border-amber-200 bg-amber-50/60"
+                                      >
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            setExpandedInCaseCertKey((prev) => ({
+                                              ...prev,
+                                              [item.id]: inCertOpen ? null : cert.id,
+                                            }))
+                                          }
+                                          aria-expanded={inCertOpen}
+                                          className="flex w-full items-center justify-between gap-2 p-3 text-right text-xs"
+                                        >
+                                          <div className="flex min-w-0 items-center gap-2.5">
+                                            <OrbitIconBadge
+                                              active={inCertOpen}
+                                              sizeCls="h-8 w-8"
+                                              radiusCls="rounded-lg"
+                                              innerCls="bg-amber-100 text-amber-800"
+                                            >
+                                              <Clock className="h-4 w-4" />
+                                            </OrbitIconBadge>
+                                            <div className="min-w-0">
+                                              <div className="truncate font-extrabold text-amber-950">
+                                                {cert.title}
+                                              </div>
+                                              <div className="text-[10px] font-bold text-amber-800">
+                                                در انتظار تایید کلانتری
+                                              </div>
                                             </div>
-                                          )}
-
-                                          {ev.citizenReply && (
-                                            <div className="mt-2 rounded-lg border border-teal-200 bg-teal-50 px-3 py-2 text-[11px] text-teal-950">
-                                              <strong>پاسخ ارسال‌شده شما: </strong>
-                                              {ev.citizenReply}
-                                            </div>
-                                          )}
-                                        </div>
+                                          </div>
+                                          <ChevronDown
+                                            className={`h-4 w-4 shrink-0 text-amber-700 transition-transform duration-200 ${
+                                              inCertOpen ? 'rotate-180' : ''
+                                            }`}
+                                          />
+                                        </button>
+                                        {inCertOpen && (
+                                          <div className="sepehr-slide-reveal border-t border-amber-200/70 bg-white/80 p-3 text-[11px] text-amber-900">
+                                            درخواست شما ثبت شده است؛ پس از تایید کلانتری، دکمه مشاهده و چاپ این گواهی در همین بخش فعال می‌شود.
+                                          </div>
+                                        )}
                                       </div>
                                     );
                                   })}
                                 </div>
-                              )}
+                              </>
+                            )}
+                          </div>
+                        )}
+
+                        {/* D1. CHRONOLOGICAL HISTORY PANEL (COLLAPSIBLE WITH SLIDE) */}
+                        {activeSection === 'history' && (
+                          <div className="sepehr-slide-reveal overflow-hidden rounded-2xl border border-violet-200 bg-white p-4 shadow-2xs sm:p-5">
+                            <div className="mb-3.5 flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2.5">
+                              <div className="flex items-center gap-2 text-xs font-extrabold text-violet-950">
+                                <History className="h-4 w-4 text-violet-600" />
+                                <span>
+                                  تاریخچه اقدامات و رویدادهای پرونده ({toPersianDigits(timelineEvents.length)})
+                                </span>
+                              </div>
+                              <span className="tabular-nums text-[11px] font-semibold text-slate-500">
+                                ثبت اولیه: {item.createdAt}
+                              </span>
                             </div>
-                          )}
 
-                          {activeDetailTab === 'details' && (
-                            <div className="space-y-4 p-4 sm:p-5">
-                              {item.vehicleSmartInfo && (
-                                <div className="rounded-xl border border-blue-200 bg-blue-50/60 p-3.5 text-xs">
-                                  <div className="flex items-center gap-1.5 font-extrabold text-blue-950">
-                                    <CarFront className="h-4 w-4 text-blue-600" />
-                                    <span>استعلام هوشمند وسیله نقلیه و بیمه</span>
-                                  </div>
-                                  <div className="mt-1.5 text-slate-800">
-                                    {item.vehicleSmartInfo.brandModel} (
-                                    {item.vehicleSmartInfo.color} · مدل {item.vehicleSmartInfo.year}
-                                    ) — پلاک:{' '}
-                                    <strong className="tabular-nums">
-                                      {item.vehicleSmartInfo.plateText}
-                                    </strong>
-                                  </div>
-                                  <div
-                                    className={`mt-1 font-bold ${
-                                      item.vehicleSmartInfo.insurance.hasInsurance
-                                        ? 'text-emerald-700'
-                                        : 'text-rose-700'
-                                    }`}
-                                  >
-                                    {item.vehicleSmartInfo.insurance.alertMessage}
-                                  </div>
+                            <div className="mb-4 grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                              <div className="rounded-xl border border-slate-200 bg-slate-50/80 px-3 py-2.5 text-[11px]">
+                                <div className="text-slate-500">وضعیت تایید کلانتری</div>
+                                <div className="mt-0.5 font-extrabold text-slate-900">
+                                  {visual.isPendingPrelim
+                                    ? 'در انتظار بررسی افسر ارجاع کلانتری'
+                                    : visual.isWithdrawn
+                                    ? 'انصراف ثبت‌شده'
+                                    : 'تایید و ثبت نهایی در کلانتری'}
                                 </div>
-                              )}
+                              </div>
+                              <div className="rounded-xl border border-slate-200 bg-slate-50/80 px-3 py-2.5 text-[11px]">
+                                <div className="text-slate-500">یگان و مرجع فعلی</div>
+                                <div className="mt-0.5 font-extrabold text-blue-800">
+                                  {item.currentUnit || item.station}
+                                </div>
+                              </div>
+                              <div className="rounded-xl border border-slate-200 bg-slate-50/80 px-3 py-2.5 text-[11px]">
+                                <div className="text-slate-500">برگشت برای سوال تکمیلی</div>
+                                <div
+                                  className={`mt-0.5 font-extrabold ${
+                                    visual.isReturned ? 'text-amber-700' : 'text-emerald-700'
+                                  }`}
+                                >
+                                  {visual.isReturned ? 'بله · منتظر پاسخ شما' : 'خیر · تکمیل است'}
+                                </div>
+                              </div>
+                            </div>
 
-                              {item.filledDetails && item.filledDetails.length > 0 ? (
-                                <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-                                  {item.filledDetails
-                                    .filter(
-                                      (sec) =>
-                                        !(
-                                          requestedCerts.length > 0 &&
-                                          sec.section.includes('گواهی‌ها')
-                                        )
-                                    )
-                                    .map((sec, sIdx) => (
-                                      <div
-                                        key={sIdx}
-                                        className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5"
+                            {timelineEvents.length === 0 ? (
+                              <p className="py-4 text-center text-xs text-slate-500">
+                                هنوز رویدادی در تاریخچه این پرونده ثبت نشده است.
+                              </p>
+                            ) : (
+                              <div className="relative space-y-3 pr-9">
+                                <div
+                                  className="absolute top-3 bottom-3 right-3.5 w-0.5 rounded-full bg-gradient-to-b from-sky-300 via-indigo-300 to-emerald-300"
+                                  aria-hidden="true"
+                                />
+
+                                {timelineEvents.map((ev) => {
+                                  const meta = getTimelineEventMeta(ev.actionStatus);
+                                  return (
+                                    <div key={ev.id} className="relative">
+                                      <span
+                                        className={`absolute top-2.5 -right-9 flex h-7 w-7 items-center justify-center rounded-xl shadow-xs ring-4 ring-white ${meta.iconBg}`}
                                       >
-                                        <h5 className="border-b border-slate-200 pb-2 text-xs font-extrabold text-blue-900">
-                                          {sec.section}
-                                        </h5>
-                                        <dl className="mt-2.5 space-y-2 text-xs">
-                                          {sec.items.map((row, rIdx) => (
-                                            <div
-                                              key={rIdx}
-                                              className="flex flex-col gap-0.5 sm:flex-row sm:justify-between sm:gap-3"
+                                        {meta.icon}
+                                      </span>
+
+                                      <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-3.5 transition hover:border-slate-300 hover:bg-white">
+                                        <div className="flex flex-wrap items-center justify-between gap-2">
+                                          <div className="flex flex-wrap items-center gap-2">
+                                            <h5 className="text-xs font-extrabold text-slate-900">
+                                              {ev.title}
+                                            </h5>
+                                            <span
+                                              className={`rounded-md border px-2 py-0.5 text-[10px] font-bold ${meta.badgeCls}`}
                                             >
-                                              <dt className="text-slate-500">{row.label}</dt>
-                                              <dd className="tabular-nums font-bold text-slate-900 sm:text-left">
-                                                {row.value}
-                                              </dd>
-                                            </div>
-                                          ))}
-                                        </dl>
+                                              {meta.text}
+                                            </span>
+                                          </div>
+                                          <span className="tabular-nums inline-flex items-center gap-1 text-[10px] font-semibold text-slate-500">
+                                            <Clock className="h-3 w-3" />
+                                            {ev.date} · ساعت {ev.time}
+                                          </span>
+                                        </div>
+
+                                        <div className="mt-1.5 inline-flex items-center gap-1 rounded-md bg-white px-2 py-0.5 text-[10px] font-bold text-slate-700 ring-1 ring-slate-200">
+                                          <Building2 className="h-3 w-3 text-slate-400" />
+                                          <span>{ev.unit}</span>
+                                        </div>
+
+                                        <p className="mt-2 text-xs leading-relaxed text-slate-600">
+                                          {ev.description}
+                                        </p>
+
+                                        {ev.questionFromStation && (
+                                          <div className="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-950">
+                                            <strong>سوال کلانتری: </strong>
+                                            {ev.questionFromStation}
+                                          </div>
+                                        )}
+
+                                        {ev.citizenReply && (
+                                          <div className="mt-2 rounded-lg border border-teal-200 bg-teal-50 px-3 py-2 text-[11px] text-teal-950">
+                                            <strong>پاسخ ارسال‌شده شما: </strong>
+                                            {ev.citizenReply}
+                                          </div>
+                                        )}
                                       </div>
-                                    ))}
-                                </div>
-                              ) : (
-                                <p className="text-xs text-slate-500">
-                                  جزئیات تکمیلی برای این پرونده ثبت نشده است.
-                                </p>
-                              )}
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            )}
+                          </div>
+                        )}
 
-                              {item.note && (
-                                <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs text-slate-700">
-                                  <strong className="font-extrabold text-slate-900">
-                                    توضیحات پرونده:{' '}
-                                  </strong>
-                                  {item.note}
-                                </div>
-                              )}
-
-                              {item.withdrawalReason && (
-                                <div className="rounded-xl border border-rose-200 bg-rose-50 p-3.5 text-xs text-rose-900">
-                                  <strong className="font-extrabold">دلیل انصراف ثبت‌شده: </strong>
-                                  {item.withdrawalReason}
-                                </div>
-                              )}
+                        {/* D2. RECORDED FORM DETAILS PANEL (COLLAPSIBLE WITH SLIDE) */}
+                        {activeSection === 'details' && (
+                          <div className="sepehr-slide-reveal space-y-4 overflow-hidden rounded-2xl border border-cyan-200 bg-white p-4 shadow-2xs sm:p-5">
+                            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2.5">
+                              <div className="flex items-center gap-2 text-xs font-extrabold text-cyan-950">
+                                <ClipboardList className="h-4 w-4 text-cyan-600" />
+                                <span>جزئیات و اطلاعات ثبت‌شده پرونده</span>
+                              </div>
+                              <span className="tabular-nums text-[11px] font-semibold text-slate-500">
+                                ثبت اولیه: {item.createdAt}
+                              </span>
                             </div>
-                          )}
-                        </div>
+
+                            {item.vehicleSmartInfo && (
+                              <div className="rounded-xl border border-blue-200 bg-blue-50/60 p-3.5 text-xs">
+                                <div className="flex items-center gap-1.5 font-extrabold text-blue-950">
+                                  <CarFront className="h-4 w-4 text-blue-600" />
+                                  <span>استعلام هوشمند وسیله نقلیه و بیمه</span>
+                                </div>
+                                <div className="mt-1.5 text-slate-800">
+                                  {item.vehicleSmartInfo.brandModel} (
+                                  {item.vehicleSmartInfo.color} · مدل {item.vehicleSmartInfo.year}
+                                  ) — پلاک:{' '}
+                                  <strong className="tabular-nums">
+                                    {item.vehicleSmartInfo.plateText}
+                                  </strong>
+                                </div>
+                                <div
+                                  className={`mt-1 font-bold ${
+                                    item.vehicleSmartInfo.insurance.hasInsurance
+                                      ? 'text-emerald-700'
+                                      : 'text-rose-700'
+                                  }`}
+                                >
+                                  {item.vehicleSmartInfo.insurance.alertMessage}
+                                </div>
+                                {!item.vehicleSmartInfo.insurance.hasInsurance &&
+                                  item.vehicleSmartInfo.insurance.previousExpiryDate && (
+                                    <div className="tabular-nums mt-1 text-[11px] font-bold text-amber-800">
+                                      تاریخ انقضای بیمه‌نامه قبلی ثبت‌شده:{' '}
+                                      {toPersianDigits(
+                                        item.vehicleSmartInfo.insurance.previousExpiryDate
+                                      )}
+                                    </div>
+                                  )}
+                              </div>
+                            )}
+
+                            {item.filledDetails && item.filledDetails.length > 0 ? (
+                              <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                                {item.filledDetails
+                                  .filter(
+                                    (sec) =>
+                                      !(
+                                        requestedCerts.length > 0 &&
+                                        sec.section.includes('گواهی‌ها')
+                                      )
+                                  )
+                                  .map((sec, sIdx) => (
+                                    <div
+                                      key={sIdx}
+                                      className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5"
+                                    >
+                                      <h5 className="border-b border-slate-200 pb-2 text-xs font-extrabold text-blue-900">
+                                        {sec.section}
+                                      </h5>
+                                      <dl className="mt-2.5 space-y-2 text-xs">
+                                        {sec.items.map((row, rIdx) => (
+                                          <div
+                                            key={rIdx}
+                                            className="flex flex-col gap-0.5 sm:flex-row sm:justify-between sm:gap-3"
+                                          >
+                                            <dt className="text-slate-500">{row.label}</dt>
+                                            <dd className="tabular-nums font-bold text-slate-900 sm:text-left">
+                                              {row.value}
+                                            </dd>
+                                          </div>
+                                        ))}
+                                      </dl>
+                                    </div>
+                                  ))}
+                              </div>
+                            ) : (
+                              <p className="text-xs text-slate-500">
+                                جزئیات تکمیلی برای این پرونده ثبت نشده است.
+                              </p>
+                            )}
+
+                            {item.note && (
+                              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs text-slate-700">
+                                <strong className="font-extrabold text-slate-900">
+                                  توضیحات پرونده:{' '}
+                                </strong>
+                                {item.note}
+                              </div>
+                            )}
+
+                            {item.withdrawalReason && (
+                              <div className="rounded-xl border border-rose-200 bg-rose-50 p-3.5 text-xs text-rose-900">
+                                <strong className="font-extrabold">دلیل انصراف ثبت‌شده: </strong>
+                                {item.withdrawalReason}
+                              </div>
+                            )}
+                          </div>
+                        )}
 
                         {/* Inline Withdraw Confirmation Box */}
                         {withdrawTargetId === item.id && (

@@ -4,7 +4,7 @@ import { toPersianDigits } from '../utils/validators';
 import { SystemDateTimeBadge } from './SystemDateTimeBadge';
 
 interface PoliceManLoginProps {
-  onLogin: () => void;
+  onLogin: (payload?: { nationalId: string; mobile: string }) => void;
   onCancel?: () => void;
 }
 
@@ -14,7 +14,7 @@ export const PoliceManLogin: React.FC<PoliceManLoginProps> = ({ onLogin, onCance
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    onLogin();
+    onLogin({ nationalId, mobile });
   };
 
   return (
@@ -94,9 +94,20 @@ export const PoliceManLogin: React.FC<PoliceManLoginProps> = ({ onLogin, onCance
               <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-blue-100 text-blue-600">
                 <AlertCircle className="h-3.5 w-3.5" />
               </span>
-              <span className="leading-relaxed">
-                شماره همراه وارد شده باید متعلق به همان کد ملی باشد.
-              </span>
+              <div className="space-y-1 leading-relaxed">
+                <p>شماره همراه وارد شده باید متعلق به همان کد ملی باشد.</p>
+                <p className="tabular-nums text-[11px] text-slate-500">
+                  جهت ورود خودکار به کارتابل افسر ارجاع کلانتری می‌توانید از کد ملی آزمایشی{' '}
+                  <button
+                    type="button"
+                    onClick={() => setNationalId('۰۰۱۱۲۲۳۳۴۴')}
+                    className="font-bold text-blue-700 underline"
+                  >
+                    ۰۰۱۱۲۲۳۳۴۴
+                  </button>{' '}
+                  استفاده کنید.
+                </p>
+              </div>
             </div>
 
             <button

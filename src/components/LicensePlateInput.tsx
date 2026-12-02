@@ -15,7 +15,12 @@ import {
   lookupVehicleByPlate,
   USER_REGISTERED_VEHICLES,
 } from '../utils/smartSystems';
-import { CAR_PLATE_LETTERS, toEnglishDigits, toPersianDigits } from '../utils/validators';
+import {
+  CAR_PLATE_LETTERS,
+  toEnglishDigits,
+  toPersianDigits,
+  validatePersianDateInput,
+} from '../utils/validators';
 
 interface LicensePlateInputProps {
   mode: 'car' | 'moto' | 'any';
@@ -526,16 +531,54 @@ export const LicensePlateInput: React.FC<LicensePlateInputProps> = ({
               </div>
             </div>
           ) : (
-            <div className="flex items-start gap-2.5 rounded-xl border border-rose-300 bg-rose-50 p-3 text-xs text-rose-950">
-              <AlertTriangle className="mt-0.5 h-4.5 w-4.5 shrink-0 text-rose-600" />
-              <div className="space-y-1">
-                <div className="flex items-center gap-1.5 font-extrabold text-rose-800">
-                  <ShieldAlert className="h-4 w-4 shrink-0" />
-                  <span>فاقد بیمه‌نامه معتبر</span>
+            <div className="space-y-2.5 rounded-xl border border-rose-300 bg-rose-50 p-3 text-xs text-rose-950">
+              <div className="flex items-start gap-2.5">
+                <AlertTriangle className="mt-0.5 h-4.5 w-4.5 shrink-0 text-rose-600" />
+                <div className="space-y-1">
+                  <div className="flex items-center gap-1.5 font-extrabold text-rose-800">
+                    <ShieldAlert className="h-4 w-4 shrink-0" />
+                    <span>فاقد بیمه‌نامه معتبر / منقضی‌شده</span>
+                  </div>
+                  <p className="text-[11px] leading-relaxed text-rose-900">
+                    {smartResult.insurance.alertMessage}
+                  </p>
                 </div>
-                <p className="text-[11px] leading-relaxed text-rose-900">
-                  {smartResult.insurance.alertMessage}
-                </p>
+              </div>
+
+              <div className="rounded-lg border border-rose-200 bg-white p-2.5 space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-[11px] font-extrabold text-slate-900">
+                    تاریخ انقضای بیمه‌نامه قبلی
+                  </label>
+                  <span className="text-[10px] font-bold text-rose-600">اجباری</span>
+                </div>
+                <input
+                  type="text"
+                  value={toPersianDigits(value.prevInsuranceExpiry || '')}
+                  onChange={(e) =>
+                    onChange({
+                      ...value,
+                      prevInsuranceExpiry: toEnglishDigits(e.target.value),
+                    })
+                  }
+                  placeholder="مثلاً ۱۴۰۴/۱۱/۲۰"
+                  className="tabular-nums h-9 w-full rounded-lg border border-rose-300 bg-white px-3 text-xs font-semibold text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none"
+                />
+                {value.prevInsuranceExpiry?.trim() ? (
+                  !validatePersianDateInput(value.prevInsuranceExpiry).valid ? (
+                    <p className="text-[10px] font-semibold text-rose-600">
+                      {validatePersianDateInput(value.prevInsuranceExpiry).message}
+                    </p>
+                  ) : (
+                    <p className="text-[10px] font-semibold text-emerald-700">
+                      تاریخ انقضای بیمه‌نامه قبلی ثبت شد.
+                    </p>
+                  )
+                ) : (
+                  <p className="text-[10px] text-slate-500">
+                    با توجه به منقضی یا نامعتبر بودن بیمه در استعلام سامانه سنهاب، لطفاً تاریخ دقیق انقضای بیمه‌نامه قبلی را به صورت شمسی وارد کنید.
+                  </p>
+                )}
               </div>
             </div>
           )}

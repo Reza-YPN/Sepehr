@@ -22,6 +22,7 @@ import { TEHRAN_STATIONS } from '../data/stations';
 
 interface SepehrSystemGuideProps {
   onOpenCaseByCode?: (caseCode: string) => void;
+  simpleMode?: boolean;
 }
 
 const GUIDE_QUESTIONS_KEY = 'sepehr_guide_questions_v1';
@@ -68,7 +69,7 @@ const PROCESS_GUIDES: ProcessGuide[] = [
     handlingUnit: 'کلانتری محل و پلیس آگاهی',
     durationHint: 'اعلام دستوردار پلاک در همان روز',
     steps: [
-      'در بخش ثبت شکایت، زیرمجموعه «سرقت و دزدی» را باز کرده و خودرو یا موتورسیکلت را انتخاب کنید.',
+      'در بخش ثبت شکایت، زیرمجموعه «سرقت» را باز کرده و خودرو یا موتورسیکلت را انتخاب کنید.',
       'سامانه به‌طور خودکار مشخصات فنی، رنگ و مالکیت را از پلیس راهور دریافت می‌کند و اگر محل وقوع پارکینگ منزل باشد سوالات مرتبط همان محل را می‌پرسد.',
       'پلاک بلافاصله در سامانه دستوردار پلیس ثبت می‌شود و دوربین‌های پلاک‌خوان بررسی می‌شوند.',
       'گواهی سرقت برای بیمه و مدارک مرتبط پیش از ارسال آماده شده و با برگه QR قابل پیگیری است.',
@@ -155,10 +156,16 @@ const PROCESS_GUIDES: ProcessGuide[] = [
   },
 ];
 
-export const SepehrSystemGuide: React.FC<SepehrSystemGuideProps> = ({ onOpenCaseByCode }) => {
+export const SepehrSystemGuide: React.FC<SepehrSystemGuideProps> = ({
+  onOpenCaseByCode,
+  simpleMode = false,
+}) => {
   const [guideSearch, setGuideSearch] = useState('');
   const [guideCategory, setGuideCategory] = useState<'all' | ProcessGuide['category']>('all');
-  const [expandedGuideId, setExpandedGuideId] = useState<string | null>(PROCESS_GUIDES[0].id);
+  const [expandedGuideId, setExpandedGuideId] = useState<string | null>(
+    simpleMode ? null : PROCESS_GUIDES[0].id
+  );
+  const [showAskBox, setShowAskBox] = useState(false);
 
   const [questions, setQuestions] = useState<SocialWorkRequest[]>(() => {
     try {
@@ -221,24 +228,15 @@ export const SepehrSystemGuide: React.FC<SepehrSystemGuideProps> = ({ onOpenCase
 
   const handleSubmitQuestion = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!qText.trim() || qText.trim().length < 6) {
-      setQError('لطفاً پرسش خود را درباره روند کار یا امکانات سامانه بنویسید.');
-      return;
-    }
-    if (qPhone.trim()) {
-      const mob = validateIranMobile(qPhone);
-      if (!mob.valid) {
-        setQError(mob.message || 'شماره تماس معتبر نیست.');
-        return;
-      }
-    }
+    const cleanQuestion =
+      qText.trim() || 'راهنمای آزمایشی درباره مراحل بررسی پرونده در سامانه سپهر';
 
     const seq = Math.floor(100000 + Math.random() * 899999);
     const topicTitle =
       qCategory === 'سایر' && qCategoryOther.trim()
         ? `سایر (${qCategoryOther.trim()})`
         : qCategory;
-    const guidance = findSmartGuidanceForQuestion(qText);
+    const guidance = findSmartGuidanceForQuestion(cleanQuestion);
 
     const created: SocialWorkRequest = {
       id: `q-${Date.now()}`,
@@ -248,7 +246,7 @@ export const SepehrSystemGuide: React.FC<SepehrSystemGuideProps> = ({ onOpenCase
       topicTitle,
       station: qStation,
       contactPhone: qPhone.trim() ? toPersianDigits(qPhone.trim()) : undefined,
-      description: qText.trim(),
+      description: cleanQuestion,
       matchedGuidance: guidance,
       statusLabel: 'راهنمای فوری ارائه شد · در فهرست کلانتری ثبت گردید',
       createdAt: `${getSystemDatePersian()} · ${getSystemTimePersian()}`,
@@ -260,6 +258,185 @@ export const SepehrSystemGuide: React.FC<SepehrSystemGuideProps> = ({ onOpenCase
     setQCategoryOther('');
     setQError('');
   };
+
+  if (simpleMode) {
+    return (
+      <div className="mx-auto max-w-2xl space-y-3.5">
+        {/* Compact Search */}
+        <div className="relative">
+          <Search className="pointer-events-none absolute top-1/2 right-3.5 h-4 w-4 -translate-y-1/2 text-slate-400" />
+          <input
+            type="text"
+            value={guideSearch}
+            onChange={(e) => setGuideSearch(e.target.value)}
+            placeholder="جستجو در راهنما (پزشکی قانونی، سرقت، همتا، پارکینگ...)"
+            className="h-11 w-full rounded-xl border border-slate-200 bg-white pr-10 pl-3 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none"
+          />
+        </div>
+
+        {/* Minimal Focus-Collapse Filter Tabs */}
+        {(() => {
+          const tabs = [
+            { id: 'all', label: 'همه' },
+            { id: 'system', label: 'امکانات سپهر' },
+            { id: 'theft', label: 'سرقت' },
+            { id: 'police_work', label: 'پزشکی قانونی و پلاک' },
+            { id: 'social', label: 'مشاوره' },
+          ] as const;
+          if (guideCategory === 'all') {
+            return (
+              <div className="no-scrollbar flex gap-1.5 overflow-x-auto pb-0.5">
+                {tabs.map((cat) => (
+                  <button
+                    key={cat.id}
+                    type="button"
+                    onClick={() => setGuideCategory(cat.id)}
+                    className="min-h-[38px] shrink-0 rounded-xl border border-slate-200 bg-white px-3 text-xs font-bold text-slate-700 transition hover:border-blue-300 hover:bg-blue-50/40"
+                  >
+                    {cat.label}
+                  </button>
+                ))}
+              </div>
+            );
+          }
+          const activeTab = tabs.find((t) => t.id === guideCategory);
+          return (
+            <div className="sepehr-focus-strip">
+              <div className="sepehr-focus-strip-inner flex items-center justify-between gap-2 px-3 py-2">
+                <span className="text-xs font-extrabold text-slate-900">
+                  دسته انتخاب‌شده: {activeTab?.label}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setGuideCategory('all')}
+                  className="min-h-[32px] shrink-0 rounded-lg border border-slate-300 bg-white px-2.5 text-[11px] font-bold text-slate-700 hover:bg-slate-50"
+                >
+                  نمایش همه دسته‌ها
+                </button>
+              </div>
+            </div>
+          );
+        })()}
+
+        {/* Clean Title + Down-Arrow Accordion List */}
+        <div className="space-y-1.5">
+          {filteredGuides.length === 0 ? (
+            <div className="rounded-2xl border border-dashed border-slate-200 bg-white p-6 text-center text-xs text-slate-500">
+              راهنمایی یافت نشد.
+            </div>
+          ) : (
+            filteredGuides.map((guide) => {
+              const open = expandedGuideId === guide.id;
+              return (
+                <div
+                  key={guide.id}
+                  className="overflow-hidden rounded-xl border border-slate-200/80 bg-white"
+                >
+                  <button
+                    type="button"
+                    onClick={() => setExpandedGuideId(open ? null : guide.id)}
+                    className="flex min-h-[52px] w-full items-center justify-between gap-2.5 px-3.5 py-2.5 text-right"
+                  >
+                    <span className="text-xs font-bold leading-relaxed text-slate-900 sm:text-[13px]">
+                      {guide.title}
+                    </span>
+                    <ChevronDown
+                      className={`h-4 w-4 shrink-0 text-slate-400 transition-transform ${
+                        open ? 'rotate-180 text-blue-600' : ''
+                      }`}
+                    />
+                  </button>
+
+                  {open && (
+                    <div className="space-y-2.5 border-t border-slate-100 bg-slate-50/80 px-3.5 py-3 text-xs text-slate-600">
+                      <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500">
+                        <span className="font-semibold text-blue-700">{guide.handlingUnit}</span>
+                        <span aria-hidden="true">·</span>
+                        <span>{guide.durationHint}</span>
+                      </div>
+                      <p className="leading-relaxed text-slate-700">{guide.summary}</p>
+                      <ol className="space-y-1.5 pt-1">
+                        {guide.steps.map((st, idx) => (
+                          <li key={idx} className="flex items-start gap-2 text-[11px] text-slate-700">
+                            <span className="tabular-nums flex h-4.5 w-4.5 shrink-0 items-center justify-center rounded-full bg-blue-600 text-[10px] font-bold text-white">
+                              {toPersianDigits(idx + 1)}
+                            </span>
+                            <span className="leading-relaxed">{st}</span>
+                          </li>
+                        ))}
+                      </ol>
+                      {guide.relatedCaseCode && onOpenCaseByCode && (
+                        <div className="pt-1">
+                          <button
+                            type="button"
+                            onClick={() => onOpenCaseByCode(guide.relatedCaseCode!)}
+                            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-[#1D5BF0] px-3.5 text-xs font-bold text-white transition hover:bg-[#1649C7]"
+                          >
+                            <span>{guide.relatedCaseLabel || 'شروع ثبت'}</span>
+                            <ArrowUpLeft className="h-4 w-4" />
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })
+          )}
+        </div>
+
+        {/* Collapsible Ask a Question Section */}
+        <div className="overflow-hidden rounded-xl border border-slate-200/80 bg-white">
+          <button
+            type="button"
+            onClick={() => setShowAskBox((v) => !v)}
+            className="flex min-h-[50px] w-full items-center justify-between gap-2 px-3.5 py-2.5 text-right"
+          >
+            <span className="flex items-center gap-2 text-xs font-extrabold text-slate-900">
+              <MessageSquare className="h-4 w-4 text-blue-600" />
+              <span>سؤال دارید؟ از راهنما بپرسید</span>
+            </span>
+            <ChevronDown
+              className={`h-4 w-4 text-slate-400 transition-transform ${
+                showAskBox ? 'rotate-180 text-blue-600' : ''
+              }`}
+            />
+          </button>
+
+          {showAskBox && (
+            <form
+              onSubmit={handleSubmitQuestion}
+              className="space-y-3 border-t border-slate-100 bg-slate-50/70 p-3.5"
+            >
+              <textarea
+                rows={3}
+                value={qText}
+                onChange={(e) => {
+                  setQText(e.target.value);
+                  setQError('');
+                }}
+                placeholder="پرسش خود را کوتاه بنویسید..."
+                className="w-full rounded-xl border border-slate-300 bg-white p-3 text-xs focus:border-blue-600 focus:outline-none"
+              />
+              {qError && <p className="text-xs font-bold text-rose-600">{qError}</p>}
+              <button
+                type="submit"
+                className="flex h-11 w-full items-center justify-center gap-1.5 rounded-xl bg-[#1D5BF0] text-xs font-bold text-white hover:bg-[#1649C7]"
+              >
+                <Send className="h-4 w-4" />
+                <span>دریافت راهنما</span>
+              </button>
+              {lastAnsweredQuestion && (
+                <div className="rounded-xl border border-blue-200 bg-blue-50 p-3 text-[11px] leading-relaxed text-blue-950">
+                  {lastAnsweredQuestion.matchedGuidance}
+                </div>
+              )}
+            </form>
+          )}
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-5">
@@ -335,28 +512,46 @@ export const SepehrSystemGuide: React.FC<SepehrSystemGuideProps> = ({ onOpenCase
           />
         </div>
 
-        <div className="no-scrollbar flex gap-1.5 overflow-x-auto">
-          {[
+        {(() => {
+          const tabs = [
             { id: 'all', label: 'همه راهنماها' },
             { id: 'system', label: 'توضیحات کلانتری مجازی (سپهر)' },
             { id: 'theft', label: 'سرقت و اموال' },
             { id: 'police_work', label: 'پزشکی قانونی و پلاک' },
             { id: 'social', label: 'مشاوره و مددکاری' },
-          ].map((cat) => (
-            <button
-              key={cat.id}
-              type="button"
-              onClick={() => setGuideCategory(cat.id as typeof guideCategory)}
-              className={`min-h-[38px] shrink-0 rounded-xl px-3 text-xs font-bold transition ${
-                guideCategory === cat.id
-                  ? 'bg-blue-600 text-white'
-                  : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-              }`}
-            >
-              {cat.label}
-            </button>
-          ))}
-        </div>
+          ] as const;
+          if (guideCategory === 'all') {
+            return (
+              <div className="no-scrollbar flex gap-1.5 overflow-x-auto">
+                {tabs.map((cat) => (
+                  <button
+                    key={cat.id}
+                    type="button"
+                    onClick={() => setGuideCategory(cat.id)}
+                    className="min-h-[38px] shrink-0 rounded-xl bg-slate-100 px-3 text-xs font-bold text-slate-700 transition hover:bg-slate-200"
+                  >
+                    {cat.label}
+                  </button>
+                ))}
+              </div>
+            );
+          }
+          const activeTab = tabs.find((t) => t.id === guideCategory);
+          return (
+            <div className="sepehr-focus-strip">
+              <div className="sepehr-focus-strip-inner flex items-center justify-between gap-2.5 px-3 py-1.5">
+                <span className="text-xs font-extrabold text-slate-900">{activeTab?.label}</span>
+                <button
+                  type="button"
+                  onClick={() => setGuideCategory('all')}
+                  className="min-h-[32px] shrink-0 rounded-lg border border-slate-300 bg-white px-2.5 text-[11px] font-bold text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+                >
+                  تغییر دسته
+                </button>
+              </div>
+            </div>
+          );
+        })()}
       </div>
 
       {/* Guides List + Ask Question Side-by-Side on Desktop */}

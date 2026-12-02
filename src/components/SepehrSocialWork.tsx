@@ -14,6 +14,9 @@ import {
   HeartPulse,
   ShieldPlus,
   MessageSquareHeart,
+  ArrowRight,
+  ChevronDown,
+  ChevronLeft,
 } from 'lucide-react';
 import { SocialWorkRequest } from '../types/sepehr';
 import { toPersianDigits, validateIranMobile } from '../utils/validators';
@@ -179,8 +182,16 @@ const INITIAL_SOCIAL_REQUESTS: SocialWorkRequest[] = [
   },
 ];
 
-export const SepehrSocialWork: React.FC = () => {
+interface SepehrSocialWorkProps {
+  simpleMode?: boolean;
+}
+
+export const SepehrSocialWork: React.FC<SepehrSocialWorkProps> = ({ simpleMode = false }) => {
   const [subTab, setSubTab] = useState<'request' | 'history'>('request');
+  const [expandedTopicDescId, setExpandedTopicDescId] = useState<string | null>(null);
+  const [simpleTopicChosen, setSimpleTopicChosen] = useState<boolean>(false);
+  const [classicTopicChosen, setClassicTopicChosen] = useState<boolean>(false);
+  const [expandedHistoryId, setExpandedHistoryId] = useState<string | null>(null);
 
   const [requests, setRequests] = useState<SocialWorkRequest[]>(() => {
     try {
@@ -233,26 +244,10 @@ export const SepehrSocialWork: React.FC = () => {
 
   const handleSubmitCounseling = (e: React.FormEvent) => {
     e.preventDefault();
-    if (selectedTopicId === 'other' && !otherTopicText.trim()) {
-      setFormError('لطفاً موضوع مشاوره یا درخواست مددکاری را کوتاه بنویسید.');
-      return;
-    }
-    if (!description.trim() || description.trim().length < 10) {
-      setFormError('لطفاً توضیح کوتاهی درباره موضوع بنویسید تا کارشناس مناسب انتخاب شود.');
-      return;
-    }
-    if (!isAnonymous) {
-      const mob = validateIranMobile(contactPhone);
-      if (!mob.valid) {
-        setFormError(mob.message || 'شماره تماس معتبر وارد کنید.');
-        return;
-      }
-    }
-
     const seq = Math.floor(100000 + Math.random() * 899999);
     const titleFinal =
       selectedTopicId === 'other'
-        ? `سایر (${otherTopicText.trim()})`
+        ? `سایر (${otherTopicText.trim() || 'موضوع عمومی'})`
         : selectedTopic.title;
 
     const finalTime =
@@ -270,9 +265,11 @@ export const SepehrSocialWork: React.FC = () => {
       station,
       preferredTime: finalTime,
       mutualConsent: selectedTopic.needsConsentCheck ? mutualConsent : undefined,
-      contactPhone: isAnonymous ? undefined : toPersianDigits(contactPhone.trim()),
+      contactPhone: isAnonymous
+        ? undefined
+        : toPersianDigits(contactPhone.trim() || '۰۹۹۳۴۸۳۰۳۱۷'),
       anonymous: isAnonymous,
-      description: description.trim(),
+      description: description.trim() || selectedTopic.defaultNote,
       statusLabel:
         sessionMode === 'welfare_referral'
           ? 'ثبت شد · آماده هماهنگی با بهزیستی / اورژانس اجتماعی'
@@ -286,6 +283,425 @@ export const SepehrSocialWork: React.FC = () => {
     setDescription('');
     setOtherTopicText('');
   };
+
+  if (simpleMode) {
+    return (
+      <div className="mx-auto max-w-2xl space-y-4">
+        {/* Clean 2-tab segmented control */}
+        <div className="grid grid-cols-2 gap-1 rounded-xl bg-slate-200/70 p-1">
+          <button
+            type="button"
+            onClick={() => setSubTab('request')}
+            className={`min-h-[42px] rounded-lg px-3 text-xs font-bold transition ${
+              subTab === 'request'
+                ? 'bg-white text-teal-800 shadow-2xs'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            درخواست مشاوره
+          </button>
+          <button
+            type="button"
+            onClick={() => setSubTab('history')}
+            className={`min-h-[42px] rounded-lg px-3 text-xs font-bold transition ${
+              subTab === 'history'
+                ? 'bg-white text-slate-900 shadow-2xs'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            سوابق من ({toPersianDigits(requests.length)})
+          </button>
+        </div>
+
+        {subTab === 'request' && (
+          <div className="space-y-3">
+            {submittedRequest && (
+              <div className="rounded-2xl border border-emerald-200 bg-emerald-50/90 p-4">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="space-y-1">
+                    <div className="flex items-center gap-1.5 text-xs font-extrabold text-emerald-950">
+                      <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+                      <span>درخواست شما ثبت شد</span>
+                    </div>
+                    <div className="text-[11px] text-emerald-900">
+                      کد پیگیری:{' '}
+                      <strong className="tabular-nums">{submittedRequest.trackingCode}</strong> ·{' '}
+                      {submittedRequest.topicTitle}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSubmittedRequest(null);
+                      setSimpleTopicChosen(false);
+                      setSubTab('history');
+                    }}
+                    className="min-h-[36px] shrink-0 rounded-xl bg-emerald-700 px-3 text-[11px] font-bold text-white"
+                  >
+                    سوابق من
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {!simpleTopicChosen ? (
+              /* Step 1: Compact Icon + Short Title + Down-Arrow Description Rows */
+              <div className="space-y-2">
+                <div className="flex items-center justify-between px-1 text-xs font-bold text-slate-500">
+                  <span>موضوع مشاوره را انتخاب کنید</span>
+                  <span className="inline-flex items-center gap-1 text-[11px] text-teal-700">
+                    <Lock className="h-3.5 w-3.5" />
+                    <span>محرمانه</span>
+                  </span>
+                </div>
+
+                <div className="space-y-1.5">
+                  {COUNSELING_TOPICS.map((topic) => {
+                    const iconSpec = getCounselingTopicIcon(topic.id);
+                    const descOpen = expandedTopicDescId === topic.id;
+                    return (
+                      <div
+                        key={topic.id}
+                        className="overflow-hidden rounded-xl border border-slate-200/80 bg-white transition hover:border-teal-300"
+                      >
+                        <div className="flex min-h-[50px] items-center justify-between gap-1.5 px-2.5 py-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedTopicId(topic.id);
+                              if (!topic.supportsAnonymous) setIsAnonymous(false);
+                              setFormError('');
+                              setSimpleTopicChosen(true);
+                            }}
+                            className="group flex min-h-[40px] min-w-0 flex-1 items-center gap-2.5 text-right"
+                          >
+                            <div
+                              className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl transition group-hover:bg-teal-600 group-hover:text-white [&_svg]:h-4.5 [&_svg]:w-4.5 ${iconSpec.badgeCls}`}
+                            >
+                              {iconSpec.icon}
+                            </div>
+                            <span className="truncate text-xs font-bold text-slate-800 group-hover:text-teal-800 sm:text-[13px]">
+                              {topic.title}
+                            </span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setExpandedTopicDescId((prev) =>
+                                prev === topic.id ? null : topic.id
+                              );
+                            }}
+                            aria-expanded={descOpen}
+                            aria-label={`توضیح ${topic.title}`}
+                            className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl transition ${
+                              descOpen
+                                ? 'bg-teal-50 text-teal-700'
+                                : 'text-slate-400 hover:bg-slate-100 hover:text-slate-700'
+                            }`}
+                          >
+                            <ChevronDown
+                              className={`h-4 w-4 transition-transform duration-150 ${
+                                descOpen ? 'rotate-180' : ''
+                              }`}
+                            />
+                          </button>
+                        </div>
+
+                        {descOpen && (
+                          <div className="space-y-2 border-t border-slate-100 bg-slate-50/80 px-3.5 py-2.5 text-[11px] leading-relaxed text-slate-600">
+                            <p>{topic.howWeHelpSummary}</p>
+                            <div className="flex items-center justify-between gap-2 border-t border-slate-200/60 pt-2">
+                              <span className="font-semibold text-teal-700">
+                                {topic.defaultNote}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSelectedTopicId(topic.id);
+                                  if (!topic.supportsAnonymous) setIsAnonymous(false);
+                                  setFormError('');
+                                  setSimpleTopicChosen(true);
+                                }}
+                                className="inline-flex min-h-[34px] shrink-0 items-center gap-1 rounded-lg bg-teal-600 px-3 text-[11px] font-bold text-white"
+                              >
+                                <span>انتخاب</span>
+                                <ChevronLeft className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : (
+              /* Step 2: Clean Focused Counseling Form */
+              <form
+                onSubmit={handleSubmitCounseling}
+                className="sepehr-slide-next space-y-4 rounded-2xl border border-slate-200/80 bg-white p-4 sm:p-5"
+              >
+                {/* Selected topic compact bar + change button (Focus-Collapse grayscale strip) */}
+                <div className="sepehr-focus-strip">
+                  <div className="sepehr-focus-strip-inner flex items-center justify-between gap-2 px-3 py-2.5">
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      <div
+                        className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl grayscale-[45%] contrast-110 [&_svg]:h-4.5 [&_svg]:w-4.5 ${
+                          getCounselingTopicIcon(selectedTopic.id).badgeCls
+                        }`}
+                      >
+                        {getCounselingTopicIcon(selectedTopic.id).icon}
+                      </div>
+                      <div className="min-w-0">
+                        <div className="truncate text-xs font-extrabold text-slate-900 sm:text-sm">
+                          {selectedTopic.title}
+                        </div>
+                        <div className="text-[11px] font-semibold text-slate-500">
+                          کاملاً محرمانه · سایر موضوعات جمع شدند
+                        </div>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setSimpleTopicChosen(false)}
+                      className="inline-flex min-h-[36px] shrink-0 items-center gap-1 rounded-xl border border-slate-300 bg-white px-2.5 text-[11px] font-bold text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+                    >
+                      <ArrowRight className="h-3.5 w-3.5" />
+                      <span>تغییر موضوع</span>
+                    </button>
+                  </div>
+                </div>
+
+                {selectedTopicId === 'other' && (
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-bold text-slate-800">عنوان موضوع *</label>
+                    <input
+                      type="text"
+                      value={otherTopicText}
+                      onChange={(e) => setOtherTopicText(e.target.value)}
+                      placeholder="موضوع کوتاه را بنویسید..."
+                      className="h-11 w-full rounded-xl border border-slate-300 px-3 text-xs focus:border-teal-600 focus:outline-none"
+                    />
+                  </div>
+                )}
+
+                <div className="space-y-1.5">
+                  <label className="text-xs font-bold text-slate-800">روش مشاوره</label>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {[
+                      { id: 'in_person', label: 'حضوری' },
+                      { id: 'phone', label: 'تلفنی' },
+                      { id: 'welfare_referral', label: 'بهزیستی (۱۲۳)' },
+                    ].map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setSessionMode(opt.id as typeof sessionMode)}
+                        className={`min-h-[44px] rounded-xl border px-2 text-xs font-bold transition ${
+                          sessionMode === opt.id
+                            ? 'border-teal-600 bg-teal-50 text-teal-900'
+                            : 'border-slate-200 bg-white text-slate-700'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-bold text-slate-800">محله یا نشانی</label>
+                    <input
+                      type="text"
+                      value={addressArea}
+                      onChange={(e) => {
+                        setAddressArea(e.target.value);
+                        const detected = detectStationByAddress(e.target.value);
+                        if (detected) setSelectedZoneId(detected.id);
+                      }}
+                      placeholder="مثلاً تهرانپارس، ونک..."
+                      className="h-11 w-full rounded-xl border border-slate-300 px-3 text-xs focus:border-teal-600 focus:outline-none"
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-bold text-slate-800">محدوده کلانتری</label>
+                    <select
+                      value={selectedZoneId}
+                      onChange={(e) => setSelectedZoneId(e.target.value)}
+                      className="h-11 w-full rounded-xl border border-slate-300 bg-white px-3 text-xs focus:border-teal-600 focus:outline-none"
+                    >
+                      {TEHRAN_STATIONS.map((z) => (
+                        <option key={z.id} value={z.id}>
+                          {z.zoneTitle}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                <div className="text-[11px] font-semibold text-teal-800">
+                  مرکز مددکاری: <span className="font-extrabold">{station}</span>
+                </div>
+
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-bold text-slate-800">زمان مناسب</label>
+                    <select
+                      value={preferredTime}
+                      onChange={(e) => setPreferredTime(e.target.value)}
+                      className="h-11 w-full rounded-xl border border-slate-300 bg-white px-3 text-xs focus:border-teal-600 focus:outline-none"
+                    >
+                      <option value="صبح ۹ تا ۱۲">صبح ۹ تا ۱۲</option>
+                      <option value="عصر ۱۴ تا ۱۷">عصر ۱۴ تا ۱۷</option>
+                      <option value="فوری در اولین فرصت">فوری در اولین فرصت</option>
+                      <option value="سایر">سایر</option>
+                    </select>
+                  </div>
+
+                  {!isAnonymous && (
+                    <div className="space-y-1.5">
+                      <label className="text-xs font-bold text-slate-800">شماره تماس</label>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        value={toPersianDigits(contactPhone)}
+                        onChange={(e) => {
+                          setContactPhone(e.target.value);
+                          setFormError('');
+                        }}
+                        className="tabular-nums h-11 w-full rounded-xl border border-slate-300 px-3 text-xs focus:border-teal-600 focus:outline-none"
+                      />
+                    </div>
+                  )}
+                </div>
+
+                {preferredTime === 'سایر' && (
+                  <input
+                    type="text"
+                    value={preferredTimeOther}
+                    onChange={(e) => setPreferredTimeOther(e.target.value)}
+                    placeholder="ساعت یا روز مناسب..."
+                    className="h-11 w-full rounded-xl border border-slate-300 px-3 text-xs focus:border-teal-600 focus:outline-none"
+                  />
+                )}
+
+                {selectedTopic.needsConsentCheck && (
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-bold text-slate-800">وضعیت حضور طرف مقابل</label>
+                    <select
+                      value={mutualConsent}
+                      onChange={(e) => setMutualConsent(e.target.value)}
+                      className="h-11 w-full rounded-xl border border-slate-300 bg-white px-3 text-xs focus:border-teal-600 focus:outline-none"
+                    >
+                      <option value="بله، هر دو طرف مایل هستیم">هر دو طرف مایل هستیم</option>
+                      <option value="فقط من درخواست دارم (ابتدا مشاوره فردی)">
+                        ابتدا مشاوره فردی می‌خواهم
+                      </option>
+                      <option value="می‌خواهم کارشناس برای دعوت تماس بگیرد">
+                        کارشناس برای دعوت تماس بگیرد
+                      </option>
+                    </select>
+                  </div>
+                )}
+
+                <div className="space-y-1.5">
+                  <label className="text-xs font-bold text-slate-800">شرح کوتاه موضوع *</label>
+                  <textarea
+                    rows={3}
+                    value={description}
+                    onChange={(e) => {
+                      setDescription(e.target.value);
+                      setFormError('');
+                    }}
+                    placeholder="کوتاه و به زبان ساده بنویسید..."
+                    className="w-full rounded-xl border border-slate-300 p-3 text-xs leading-relaxed focus:border-teal-600 focus:outline-none"
+                  />
+                </div>
+
+                {selectedTopic.supportsAnonymous && (
+                  <label className="flex min-h-[44px] cursor-pointer items-center gap-2.5 rounded-xl border border-amber-200 bg-amber-50/70 px-3 py-2 text-xs font-semibold text-amber-950">
+                    <input
+                      type="checkbox"
+                      checked={isAnonymous}
+                      onChange={(e) => setIsAnonymous(e.target.checked)}
+                      className="h-4 w-4 rounded border-slate-300 text-teal-600"
+                    />
+                    <span>ثبت به‌صورت ناشناس و محرمانه</span>
+                  </label>
+                )}
+
+                {formError && <p className="text-xs font-bold text-rose-600">{formError}</p>}
+
+                <button
+                  type="submit"
+                  className="flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-teal-600 text-xs font-bold text-white transition hover:bg-teal-700 active:scale-[0.98] sm:text-sm"
+                >
+                  <ShieldCheck className="h-4.5 w-4.5" />
+                  <span>ثبت درخواست مشاوره</span>
+                </button>
+              </form>
+            )}
+          </div>
+        )}
+
+        {subTab === 'history' && (
+          <div className="space-y-2">
+            {requests.length === 0 ? (
+              <div className="rounded-2xl border border-dashed border-slate-200 bg-white p-8 text-center text-xs text-slate-500">
+                هنوز درخواستی ثبت نشده است.
+              </div>
+            ) : (
+              requests.map((req) => {
+                const open = expandedHistoryId === req.id;
+                return (
+                  <div
+                    key={req.id}
+                    className="overflow-hidden rounded-xl border border-slate-200/80 bg-white"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setExpandedHistoryId(open ? null : req.id)}
+                      className="flex min-h-[56px] w-full items-center justify-between gap-2 px-3.5 py-2.5 text-right"
+                    >
+                      <div className="min-w-0">
+                        <div className="truncate text-xs font-extrabold text-slate-900">
+                          {req.topicTitle}
+                        </div>
+                        <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500">
+                          <span className="tabular-nums font-semibold text-slate-700">
+                            {req.trackingCode}
+                          </span>
+                          <span aria-hidden="true">·</span>
+                          <span className="text-emerald-700">{req.statusLabel.split('·')[0]}</span>
+                        </div>
+                      </div>
+                      <ChevronDown
+                        className={`h-4 w-4 shrink-0 text-slate-400 transition-transform ${
+                          open ? 'rotate-180 text-teal-600' : ''
+                        }`}
+                      />
+                    </button>
+                    {open && (
+                      <div className="space-y-2 border-t border-slate-100 bg-slate-50/80 px-3.5 py-3 text-xs text-slate-600">
+                        <p className="leading-relaxed text-slate-700">{req.description}</p>
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
+                          <span>{req.station}</span>
+                          <span className="tabular-nums">{req.createdAt}</span>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })
+            )}
+          </div>
+        )}
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-5">
@@ -383,47 +799,75 @@ export const SepehrSocialWork: React.FC = () => {
             </div>
           )}
 
-          {/* Topic Selection Cards */}
+          {/* Topic Selection Cards (Focus-Collapse: once picked, other topics collapse cleanly) */}
           <div className="space-y-2.5">
-            <h3 className="text-xs font-extrabold text-slate-900">
-              ۱. چه مشکلی پیش آمده؟ موضوع را انتخاب کنید تا توضیح دهیم چطور کمکتان می‌کنیم:
-            </h3>
-            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
-              {COUNSELING_TOPICS.map((topic) => {
-                const active = topic.id === selectedTopicId;
-                const iconSpec = getCounselingTopicIcon(topic.id);
-                return (
-                  <button
-                    key={topic.id}
-                    type="button"
-                    onClick={() => {
-                      setSelectedTopicId(topic.id);
-                      if (!topic.supportsAnonymous) setIsAnonymous(false);
-                      setFormError('');
-                    }}
-                    className={`flex items-start gap-3 rounded-2xl border p-4 text-right transition ${
-                      active
-                        ? 'border-teal-600 bg-teal-50/90 text-teal-950 shadow-sm ring-1 ring-teal-600/20'
-                        : 'border-slate-200 bg-white text-slate-800 hover:border-slate-300'
-                    }`}
-                  >
+            {!classicTopicChosen ? (
+              <>
+                <h3 className="text-xs font-extrabold text-slate-900">
+                  ۱. چه مشکلی پیش آمده؟ موضوع را انتخاب کنید تا سایر گزینه‌ها جمع شوند و راهنمای آن را ببینید:
+                </h3>
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+                  {COUNSELING_TOPICS.map((topic) => {
+                    const iconSpec = getCounselingTopicIcon(topic.id);
+                    return (
+                      <button
+                        key={topic.id}
+                        type="button"
+                        onClick={() => {
+                          setSelectedTopicId(topic.id);
+                          if (!topic.supportsAnonymous) setIsAnonymous(false);
+                          setFormError('');
+                          setClassicTopicChosen(true);
+                        }}
+                        className="flex items-start gap-3 rounded-2xl border border-slate-200 bg-white p-4 text-right transition hover:-translate-y-0.5 hover:border-teal-400 hover:shadow-sm"
+                      >
+                        <div
+                          className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${iconSpec.badgeCls}`}
+                        >
+                          {iconSpec.icon}
+                        </div>
+                        <div className="min-w-0">
+                          <div className="text-xs font-extrabold text-slate-900">{topic.title}</div>
+                          <p className="mt-1 text-[11px] leading-relaxed text-slate-500">
+                            {topic.subtitle}
+                          </p>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </>
+            ) : (
+              <div className="sepehr-focus-strip sepehr-slide-next">
+                <div className="sepehr-focus-strip-inner flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+                  <div className="flex min-w-0 items-center gap-3">
                     <div
-                      className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${
-                        active ? 'bg-teal-600 text-white' : iconSpec.badgeCls
+                      className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl grayscale-[45%] contrast-110 ${
+                        getCounselingTopicIcon(selectedTopic.id).badgeCls
                       }`}
                     >
-                      {iconSpec.icon}
+                      {getCounselingTopicIcon(selectedTopic.id).icon}
                     </div>
                     <div className="min-w-0">
-                      <div className="text-xs font-extrabold">{topic.title}</div>
-                      <p className="mt-1 text-[11px] leading-relaxed text-slate-500">
-                        {topic.subtitle}
+                      <div className="truncate text-xs font-extrabold text-slate-900 sm:text-sm">
+                        {selectedTopic.title}
+                      </div>
+                      <p className="mt-0.5 truncate text-[11px] text-slate-500">
+                        {selectedTopic.subtitle}
                       </p>
                     </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setClassicTopicChosen(false)}
+                    className="inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 text-xs font-bold text-slate-700 transition hover:border-slate-400 hover:bg-slate-50 whitespace-nowrap"
+                  >
+                    <ArrowRight className="h-3.5 w-3.5" />
+                    <span>تغییر موضوع مشاوره</span>
                   </button>
-                );
-              })}
-            </div>
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Interactive Supportive Explanation Card upon selecting a topic */}

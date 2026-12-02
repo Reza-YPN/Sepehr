@@ -156,18 +156,6 @@ export function getContextualDocuments(params: {
     fieldValues['CR-19_went_hospital'] === 'بله' ||
     Boolean(String(fieldValues['blk_inj_hospital'] || '').trim());
 
-  if (hasInjury && !seen.has('doc_forensic_cert')) {
-    seen.add('doc_forensic_cert');
-    docs.unshift({
-      id: 'doc_forensic_cert',
-      title: 'گواهی یا نظریه پزشکی قانونی (در صورت مراجعه قبلی)',
-      helper: 'اگر هنوز به پزشکی قانونی نرفته‌اید، در گام بعد (تایید نهایی) معرفی‌نامه الکترونیکی به پزشکی قانونی برایتان صادر می‌شود.',
-      level: 'conditional',
-      conditionLabel: 'اگر قبلاً معاینه شده‌اید',
-      caseLabel: 'پزشکی قانونی / آسیب بدنی',
-    });
-  }
-
   if (wentHospital && !seen.has('doc_medical') && !seen.has('doc_brawl_med')) {
     seen.add('doc_hospital_summary');
     docs.unshift({
@@ -279,7 +267,26 @@ export interface CertificateFormSpec {
   linkedDocId?: string;
   linkedDocLabel?: string;
   linkedDocRequired?: boolean;
+  checkboxLabel?: string;
+  lockedUntilJudicial?: boolean;
+  lockedMessage?: string;
   questions: CertificateQuestionDef[];
+}
+
+export const THEFT_INSURANCE_CASE_CODES = new Set([
+  'CR-01',
+  'CR-02',
+  'CR-03',
+  'CR-07',
+  'CR-08',
+]);
+
+export function isTheftInsuranceCase(
+  caseTypeCode?: string,
+  relatedCaseCodes?: string[]
+): boolean {
+  if (caseTypeCode && THEFT_INSURANCE_CASE_CODES.has(caseTypeCode)) return true;
+  return Boolean(relatedCaseCodes?.some((code) => THEFT_INSURANCE_CASE_CODES.has(code)));
 }
 
 export function getContextualCertificateSpecs(params: {
@@ -371,27 +378,16 @@ export function getContextualCertificateSpecs(params: {
 
     specs.push({
       id: 'CERT-FORENSIC',
-      title: 'گواهی و معرفی‌نامه پزشکی قانونی',
-      reason: 'به دلیل وجود آسیب بدنی / ضرب و جرح در پرونده، تکمیل وضعیت پزشکی قانونی ضروری است.',
-      badgeText: 'ضروری برای پیگیری آسیب بدنی',
+      title: 'درخواست حضور و معرفی‌نامه پزشکی قانونی',
+      reason: 'در صورت آسیب بدنی یا ضرب و جرح، بدون نیاز به بارگذاری تصویر، با تیک زیر درخواست حضور و معرفی‌نامه پزشکی قانونی را ثبت کنید.',
+      badgeText: 'درخواست حضور پزشکی قانونی',
       badgeTone: 'rose',
+      checkboxLabel: 'درخواست حضور و صدور معرفی‌نامه الکترونیکی پزشکی قانونی برای این پرونده ثبت شود',
       prefilledHighlights: highlights,
-      linkedDocId: 'doc_forensic_cert',
-      linkedDocLabel: 'تصویر گواهی پزشکی قانونی (یا برگه پذیرش اورژانس)',
       questions: [
         {
-          key: 'forensic_mode',
-          label: 'وضعیت فعلی گواهی پزشکی قانونی شما چیست؟',
-          type: 'select',
-          defaultValue: 'درخواست صدور معرفی‌نامه الکترونیکی به پزشکی قانونی از کلانتری',
-          options: [
-            'درخواست صدور معرفی‌نامه الکترونیکی به پزشکی قانونی از کلانتری',
-            'قبلاً به پزشکی قانونی مراجعه کرده‌ام و برگه/گواهی دارم',
-          ],
-        },
-        {
           key: 'forensic_urgency',
-          label: 'وضعیت جراحت و زمان نیاز به معاینه',
+          label: 'وضعیت جراحت و فوریت حضور در پزشکی قانونی',
           type: 'select',
           defaultValue: 'معاینه فوری (آثار کبودی/زخم تازه است)',
           options: [
@@ -399,30 +395,6 @@ export function getContextualCertificateSpecs(params: {
             'معاینه در نوبت عادی کلانتری',
             'بستری در بیمارستان (درخواست اعزام کارشناس/استعلام پرونده درمان)',
           ],
-          visibleWhen: {
-            key: 'forensic_mode',
-            equalsAny: ['درخواست صدور معرفی‌نامه الکترونیکی به پزشکی قانونی از کلانتری'],
-          },
-        },
-        {
-          key: 'forensic_letter_no',
-          label: 'شماره نامه و نام مرکز پزشکی قانونی مراجعه‌شده',
-          type: 'text',
-          placeholder: 'مثلاً شماره ۱۴۰۵/۸۹۲۱ — پزشکی قانونی مرکز تهران',
-          visibleWhen: {
-            key: 'forensic_mode',
-            equalsAny: ['قبلاً به پزشکی قانونی مراجعه کرده‌ام و برگه/گواهی دارم'],
-          },
-        },
-        {
-          key: 'forensic_result_note',
-          label: 'خلاصه نظر پزشک یا میزان آسیب نوشته‌شده در گواهی',
-          type: 'textarea',
-          placeholder: 'مثلاً کبودی ساعد راست و خراشیدگی گونه با طول درمان ثبت‌شده',
-          visibleWhen: {
-            key: 'forensic_mode',
-            equalsAny: ['قبلاً به پزشکی قانونی مراجعه کرده‌ام و برگه/گواهی دارم'],
-          },
         },
       ],
     });
@@ -431,12 +403,14 @@ export function getContextualCertificateSpecs(params: {
   // 2. گواهی بیمه (سرقت خودرو، موتور، لوازم خودرو، منزل، مغازه، تخریب خودرو/ملک، آتش‌سوزی)
   const dmgSubject = String(fieldValues['dmg_subject'] || fieldValues['CR-28_dmg_subject'] || '');
   const arsonSubject = String(fieldValues['arson_subj'] || fieldValues['CR-29_arson_subj'] || '');
-  const needsInsuranceCert =
+  const hasTheftInsuranceSubject =
     codes.has('CR-01') ||
     codes.has('CR-02') ||
     codes.has('CR-03') ||
     codes.has('CR-07') ||
-    codes.has('CR-08') ||
+    codes.has('CR-08');
+  const needsInsuranceCert =
+    hasTheftInsuranceSubject ||
     codes.has('CR-29') ||
     codes.has('SV-35') ||
     (codes.has('CR-28') && ['خودرو', 'موتورسیکلت', 'ساختمان، منزل یا مغازه'].includes(dmgSubject));
@@ -447,7 +421,7 @@ export function getContextualCertificateSpecs(params: {
     if (codes.has('CR-03')) {
       highlights.push({
         label: 'اعتبار گواهی بیمه',
-        value: 'گواهی سرقت قطعات خودرو با اعتبار ۱۵ روزه جهت ارائه به بیمه',
+        value: 'گواهی سرقت قطعات خودرو با اعتبار ۱۵ روزه جهت ارائه به بیمه (پس از تایید مرجع قضایی)',
       });
     }
     if (dmgSubject) highlights.push({ label: 'موضوع خسارت', value: dmgSubject });
@@ -455,46 +429,54 @@ export function getContextualCertificateSpecs(params: {
 
     specs.push({
       id: 'CERT-INSURANCE',
-      title: 'فرم درخواست گواهی رسمی برای شرکت بیمه',
-      reason: 'برای دریافت خسارت از بیمه بدنه، بیمه سرقت یا بیمه آتش‌سوزی منازل و مغازه، گواهی کلانتری لازم است.',
-      badgeText: 'مرتبط با بیمه و خسارت',
-      badgeTone: 'blue',
+      title: hasTheftInsuranceSubject
+        ? 'درخواست گواهی بیمه سرقت (منوط به تایید مرجع قضایی)'
+        : 'فرم درخواست گواهی رسمی برای شرکت بیمه',
+      reason: hasTheftInsuranceSubject
+        ? 'بر اساس ضوابط بیمه سرقت، امکان ثبت درخواست گواهی بیمه پس از مرجوعه قضایی و تایید قوه قضاییه فعال می‌شود.'
+        : 'برای دریافت خسارت از بیمه بدنه، خسارت یا بیمه آتش‌سوزی منازل و مغازه، گواهی کلانتری لازم است.',
+      badgeText: hasTheftInsuranceSubject ? 'قفل تا تایید قضایی' : 'مرتبط با بیمه و خسارت',
+      badgeTone: hasTheftInsuranceSubject ? 'amber' : 'blue',
+      lockedUntilJudicial: hasTheftInsuranceSubject,
+      lockedMessage: hasTheftInsuranceSubject
+        ? 'درخواست گواهی بیمه سرقت در زمان ثبت اولیه قفل است. پس از بررسی کلانتری، ارسال به مرجع قضایی و تایید پرونده توسط قوه قضاییه (مرجوعه قضایی)، دکمه ثبت درخواست بیمه سرقت در بخش «پرونده‌های من» برای شما فعال خواهد شد.'
+        : undefined,
       prefilledHighlights: highlights,
-      linkedDocId: 'doc_insurance',
-      linkedDocLabel: 'تصویر بیمه‌نامه (در صورت وجود)',
-      questions: [
-        {
-          key: 'ins_needed',
-          label: 'آیا به گواهی کلانتری برای ارائه به شرکت بیمه نیاز دارید؟',
-          type: 'select',
-          defaultValue: 'بله، صدور گواهی برای بیمه همراه پرونده ثبت شود',
-          options: [
-            'بله، صدور گواهی برای بیمه همراه پرونده ثبت شود',
-            'خیر، بیمه بدنه/سرقت ندارم و نیازی نیست',
+      questions: hasTheftInsuranceSubject
+        ? []
+        : [
+            {
+              key: 'ins_needed',
+              label: 'آیا به گواهی کلانتری برای ارائه به شرکت بیمه نیاز دارید؟',
+              type: 'select',
+              defaultValue: 'بله، صدور گواهی برای بیمه همراه پرونده ثبت شود',
+              options: [
+                'بله، صدور گواهی برای بیمه همراه پرونده ثبت شود',
+                'خیر، بیمه بدنه/سرقت ندارم و نیازی نیست',
+              ],
+            },
+            {
+              key: 'ins_company',
+              label: 'نام شرکت بیمه',
+              type: 'select',
+              defaultValue: 'بیمه ایران',
+              options: ['بیمه ایران', 'بیمه آسیا', 'بیمه البرز', 'بیمه دانا', 'بیمه پارسیان', 'بیمه پاسارگاد', 'بیمه سامان', 'سایر'],
+              visibleWhen: {
+                key: 'ins_needed',
+                equalsAny: ['بله، صدور گواهی برای بیمه همراه پرونده ثبت شود'],
+              },
+            },
+            {
+              key: 'ins_policy_no',
+              label: 'شماره بیمه‌نامه (اختیاری)',
+              type: 'text',
+              placeholder: 'مثلاً ۹۹۱۲/۰۴/۱۴۰۵/۰۰۰۱۲۳',
+              visibleWhen: {
+                key: 'ins_needed',
+                equalsAny: ['بله، صدور گواهی برای بیمه همراه پرونده ثبت شود'],
+              },
+            },
           ],
-        },
-        {
-          key: 'ins_company',
-          label: 'نام شرکت بیمه',
-          type: 'select',
-          defaultValue: 'بیمه ایران',
-          options: ['بیمه ایران', 'بیمه آسیا', 'بیمه البرز', 'بیمه دانا', 'بیمه پارسیان', 'بیمه پاسارگاد', 'بیمه سامان', 'سایر'],
-          visibleWhen: {
-            key: 'ins_needed',
-            equalsAny: ['بله، صدور گواهی برای بیمه همراه پرونده ثبت شود'],
-          },
-        },
-        {
-          key: 'ins_policy_no',
-          label: 'شماره بیمه‌نامه (اختیاری)',
-          type: 'text',
-          placeholder: 'مثلاً ۹۹۱۲/۰۴/۱۴۰۵/۰۰۰۱۲۳',
-          visibleWhen: {
-            key: 'ins_needed',
-            equalsAny: ['بله، صدور گواهی برای بیمه همراه پرونده ثبت شود'],
-          },
-        },
-      ],
     });
   }
 
@@ -587,6 +569,7 @@ export function getContextualCertificateSpecs(params: {
     codes.has('CR-28') ||
     codes.has('CR-29') ||
     codes.has('CR-30') ||
+    (codes.has('CR-35') && fieldValues['damage_caused'] === 'بله') ||
     (locationType === 'پارکینگ یا حیاط منزل' &&
       String(fieldValues['parking_gate_damaged'] || '').includes('بله'));
 
@@ -935,6 +918,7 @@ export function buildCertificateRecords(
 ): CaseCertificateRecord[] {
   return specs
     .filter((spec) => {
+      if (spec.lockedUntilJudicial) return false;
       if (requestedMap && requestedMap[spec.id] === false) return false;
       const insMode = String(certFormValues['ins_needed'] ?? '');
       if (spec.id === 'CERT-INSURANCE' && insMode.includes('خیر')) return false;

@@ -265,7 +265,7 @@ export const CertificatePrintSheet: React.FC<CertificatePrintSheetProps> = ({
                     اقدام قانونی نموده و مراتب در این کلانتری به ثبت رسیده است.
                   </p>
                   <p className="text-justify">
-                    این گواهی با تایید افسر نگهبان و ریاست محترم{' '}
+                    این گواهی با تایید رئیس دایره ذی‌ربط و ریاست محترم{' '}
                     <strong className="font-extrabold text-slate-950">{trackedCase.station}</strong>{' '}
                     صرفاً جهت ارائه به{' '}
                     <strong className="font-extrabold text-[#1E3A8A]">{recipient}</strong> و انجام
@@ -333,7 +333,7 @@ export const CertificatePrintSheet: React.FC<CertificatePrintSheetProps> = ({
                         مهر و تاییدیه الکترونیکی کلانتری مجازی (سپهر)
                       </div>
                       <p>
-                        صادرشده پس از تایید افسر نگهبان و ریاست {trackedCase.station}. جهت استعلام
+                        صادرشده پس از تایید دایره ذی‌ربط و ریاست {trackedCase.station}. جهت استعلام
                         اصالت، کد دوبعدی مقابل را اسکن نمایید.
                       </p>
                       <div className="tabular-nums text-[9px] font-bold text-slate-800">

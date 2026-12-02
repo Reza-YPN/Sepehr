@@ -189,6 +189,8 @@ export interface CaseBeneficiary {
   birthDate: string;
   contactPhone?: string;
   verified: boolean;
+  facePhotoDataUrl?: string;
+  facePhotoName?: string;
 }
 
 export interface FilledDetailSection {
@@ -216,6 +218,7 @@ export interface SmartVehicleInsuranceInfo {
   companyName?: string;
   policyNumber?: string;
   expiryDate?: string;
+  previousExpiryDate?: string;
   coverageType?: string;
   alertMessage: string;
 }
@@ -239,7 +242,10 @@ export type TimelineActionStatus =
   | 'approved'
   | 'accepted'
   | 'transferred'
+  | 'investigation'
+  | 'judicial_order'
   | 'judicial_referral'
+  | 'return_and_action'
   | 'certificate_issued'
   | 'returned_question'
   | 'citizen_replied'
@@ -268,6 +274,107 @@ export interface CaseSurveyResponse {
   stageContext?: string;
 }
 
+export type StationDepartmentId =
+  | 'judicial'
+  | 'prevention'
+  | 'intelligence'
+  | 'social'
+  | 'admin_support'
+  | 'investigation';
+
+export type UserRole =
+  | 'citizen'
+  | 'referral_officer'
+  | 'dept_judicial'
+  | 'dept_prevention'
+  | 'dept_intelligence'
+  | 'dept_social'
+  | 'dept_admin_support'
+  | 'dept_investigation';
+
+export interface OfficerSession {
+  nationalId: string;
+  fullName: string;
+  personnelCode?: string;
+  rankTitle: string;
+  role: UserRole;
+  departmentId?: StationDepartmentId;
+  assignedUnit: string;
+  stationName: string;
+  isAuthorizedOfficer: boolean;
+  authSource: 'national_id_rbac' | 'quick_switch';
+}
+
+export type CaseHandlingScope = 'internal' | 'outsourced';
+
+export type OutsourceAuthority =
+  | 'forensic'
+  | 'judicial'
+  | 'fata'
+  | 'agahi'
+  | 'rahvar_sanhab'
+  | 'welfare_municipality';
+
+export type OfficerPriorityLevel = 'urgent' | 'high' | 'normal';
+
+export type JudicialActionCategory =
+  | 'execution_of_judgments'
+  | 'service_of_papers'
+  | 'judicial_orders';
+
+export interface JudicialActionRecord {
+  id: string;
+  category: JudicialActionCategory;
+  categoryLabel: string;
+  subType: string;
+  result: string;
+  executorOfficer?: string;
+  executionLocation?: string;
+  executionDate?: string;
+  crimeSubject?: string;
+  directiveNumber?: string;
+  attachmentName?: string;
+  recordedBy: string;
+  recordedAt: string;
+}
+
+export interface OfficerNoteRecord {
+  id: string;
+  author: string;
+  unit: string;
+  date: string;
+  time: string;
+  text: string;
+  kind: 'note' | 'judicial_order' | 'outsource';
+  refCode?: string;
+  judicialRecord?: JudicialActionRecord;
+}
+
+export interface AssistantChatMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  text: string;
+  timestamp: string;
+  isError?: boolean;
+}
+
+export interface AssistantContextPayload {
+  portalMode: 'citizen' | 'officer';
+  screen: string;
+  section?: string;
+  uiMode: 'classic' | 'simple';
+  officerRole?: string;
+  officerUnit?: string;
+  officerStation?: string;
+  activeCaseCode?: string;
+  activeCaseTitle?: string;
+  selectedCaseTrackingCode?: string;
+  selectedCaseSummary?: string;
+  handlingScope?: string;
+  outsourceTarget?: string;
+  wizardStep?: number;
+}
+
 export interface SepehrTrackedCase {
   id: string;
   trackingCode: string;
@@ -278,6 +385,14 @@ export interface SepehrTrackedCase {
   station: string;
   currentUnit?: string;
   targetReferralUnit?: string;
+  assignedDepartmentId?: StationDepartmentId;
+  assignedDepartmentLabel?: string;
+  referredByName?: string;
+  referredAt?: string;
+  referralNote?: string;
+  viewedByRoles?: string[];
+  returnedToReferral?: boolean;
+  returnFromDeptReason?: string;
   status: 'active' | 'closed' | 'withdrawn';
   preliminaryStatus?: 'pending_station' | 'approved' | 'returned_to_citizen' | 'withdrawn';
   stageLabel: string;
@@ -287,6 +402,8 @@ export interface SepehrTrackedCase {
   note?: string;
   withdrawalReason?: string;
   returnedQuestion?: string;
+  officeCode?: string;
+  amayeshCode?: string;
   beneficiary?: CaseBeneficiary;
   submitter?: {
     fullName: string;
@@ -299,6 +416,16 @@ export interface SepehrTrackedCase {
   timeline?: CaseTimelineEvent[];
   survey?: CaseSurveyResponse;
   inProgressSurvey?: CaseSurveyResponse;
+  handlingScopeOverride?: CaseHandlingScope;
+  outsourcedAuthorityLabel?: string;
+  outsourceRefCode?: string;
+  judicialDirectiveNumber?: string;
+  judicialConfirmed?: boolean;
+  judicialConfirmedAt?: string;
+  judicialConfirmedBy?: string;
+  judicialRecords?: JudicialActionRecord[];
+  officerNotes?: OfficerNoteRecord[];
+  closingSummary?: string;
 }
 
 export interface SepehrNotification {
