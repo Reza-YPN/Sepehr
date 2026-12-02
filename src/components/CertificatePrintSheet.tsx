@@ -211,8 +211,8 @@ export const CertificatePrintSheet: React.FC<CertificatePrintSheetProps> = ({
                         </strong>
                       </div>
                       <div className="flex items-center justify-between px-2 py-1">
-                        <span className="font-semibold text-slate-600">شماره پرونده:</span>
-                        <strong className="tabular-nums font-extrabold text-[#1E3A8A]">
+                        <span className="font-semibold text-slate-600">کلاسه پرونده:</span>
+                        <strong dir="ltr" className="tabular-nums font-extrabold text-[#1E3A8A]">
                           {trackedCase.trackingCode}
                         </strong>
                       </div>
@@ -249,8 +249,8 @@ export const CertificatePrintSheet: React.FC<CertificatePrintSheetProps> = ({
                 <section className="mt-5 space-y-3 text-[12px] leading-[2.05] text-slate-900">
                   <div className="font-extrabold text-slate-950">سلام علیکم؛</div>
                   <p className="text-justify">
-                    با احترام، پیرو ثبت و تایید نهایی پرونده شماره{' '}
-                    <strong className="tabular-nums font-extrabold text-[#1E3A8A]">
+                    با احترام، پیرو ثبت و تایید نهایی پرونده با شماره کلاسه{' '}
+                    <strong dir="ltr" className="tabular-nums font-extrabold text-[#1E3A8A]">
                       {trackedCase.trackingCode}
                     </strong>{' '}
                     در سامانه کلانتری مجازی (سپهر)، بدینوسیله گواهی می‌گردد آقای / خانم{' '}

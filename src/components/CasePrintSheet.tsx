@@ -238,8 +238,8 @@ export const CasePrintSheet: React.FC<CasePrintSheetProps> = ({ trackedCase, onC
                         </strong>
                       </div>
                       <div className="flex items-center justify-between px-2 py-0.5">
-                        <span className="font-semibold text-slate-600">شماره:</span>
-                        <strong className="tabular-nums font-extrabold text-[#1E3A8A]">
+                        <span className="font-semibold text-slate-600">شماره کلاسه:</span>
+                        <strong dir="ltr" className="tabular-nums font-extrabold text-[#1E3A8A]">
                           {trackedCase.trackingCode}
                         </strong>
                       </div>

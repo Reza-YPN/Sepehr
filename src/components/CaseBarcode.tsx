@@ -83,7 +83,7 @@ function normalizeForCode39(raw: string): string {
     .toUpperCase()
     .replace(/[^0-9A-Z.-]/g, '');
 
-  const cleaned = converted.length > 0 ? converted.slice(0, 18) : 'SPR1405001';
+  const cleaned = converted.length > 0 ? converted.slice(0, 26) : 'STC43128014050825';
   return `*${cleaned}*`;
 }
 

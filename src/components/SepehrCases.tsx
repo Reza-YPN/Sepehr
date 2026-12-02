@@ -32,6 +32,9 @@ import {
   LayoutGrid,
   Lock,
   ExternalLink,
+  Video,
+  PhoneCall,
+  Paperclip,
 } from 'lucide-react';
 import { SEPEHR_CASES } from '../data/sepehrCatalog';
 import { TEHRAN_STATIONS, detectStationByAddress } from '../data/stations';
@@ -55,6 +58,7 @@ import {
   sortCasesNewestFirst,
 } from '../utils/caseStageLabels';
 import { isTheftInsuranceCase } from '../utils/sepehrRules';
+import { generateCaseDossierCode } from '../utils/caseDossierCode';
 
 export type CasesViewMode =
   | 'menu'
@@ -85,6 +89,13 @@ interface SepehrCasesProps {
     survey: CaseSurveyResponse
   ) => void;
   onRequestTheftInsuranceCertificate?: (caseId: string, companyName: string) => void;
+  onOpenVehicleRelease?: () => void;
+  onUploadForensicCertificate?: (caseId: string, fileName: string) => void;
+  onResolveSubjectMismatch?: (
+    caseId: string,
+    acceptSuggested: boolean,
+    citizenReply?: string
+  ) => void;
 }
 
 type CertificateCategoryFilter =
@@ -367,9 +378,12 @@ export const SepehrCases: React.FC<SepehrCasesProps> = ({
   onSubmitCaseSurvey,
   onSubmitCertificateSurvey,
   onRequestTheftInsuranceCertificate,
+  onOpenVehicleRelease,
+  onUploadForensicCertificate,
+  onResolveSubjectMismatch,
 }) => {
   const [filterText, setFilterText] = useState('');
-  const [trackFilter, setTrackFilter] = useState<'all' | CaseTrackCategory>('all');
+  const [trackFilter, setTrackFilter] = useState<'all' | CaseTrackCategory | 'vehicle_release'>('all');
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [expandedCertKey, setExpandedCertKey] = useState<string | null>(null);
   const [expandedInCaseCertKey, setExpandedInCaseCertKey] = useState<Record<string, string | null>>({});
@@ -493,6 +507,16 @@ export const SepehrCases: React.FC<SepehrCasesProps> = ({
     };
   }, [sortedAllCases, allCertificates]);
 
+  const vehicleReleaseCount = useMemo(
+    () =>
+      sortedAllCases.filter(
+        (c) =>
+          c.status === 'active' &&
+          (c.caseTypeCode === 'SV-05' || /ترخیص|توقیف|پارکینگ/.test(c.title))
+      ).length,
+    [sortedAllCases]
+  );
+
   const visibleList = useMemo(() => {
     if (viewMode !== 'active' && viewMode !== 'closed' && viewMode !== 'withdrawn') {
       return [];
@@ -501,8 +525,12 @@ export const SepehrCases: React.FC<SepehrCasesProps> = ({
     return sortedAllCases.filter((c) => {
       if (c.status !== viewMode) return false;
       if (viewMode === 'active' && trackFilter !== 'all') {
-        const visual = getCaseStageVisualInfo(c);
-        if (visual.track !== trackFilter) return false;
+        if (trackFilter === 'vehicle_release') {
+          if (c.caseTypeCode !== 'SV-05' && !/ترخیص|توقیف|پارکینگ/.test(c.title)) return false;
+        } else {
+          const visual = getCaseStageVisualInfo(c);
+          if (visual.track !== trackFilter) return false;
+        }
       }
       if (!q) return true;
       const hay = toEnglishDigits(
@@ -511,6 +539,7 @@ export const SepehrCases: React.FC<SepehrCasesProps> = ({
           c.title,
           c.station,
           c.currentUnit || '',
+          c.case110NewsCode || '',
           c.beneficiary?.fullName || '',
           c.beneficiary?.nationalId || '',
           ...(c.relatedCaseTitles || []),
@@ -547,10 +576,6 @@ export const SepehrCases: React.FC<SepehrCasesProps> = ({
 
   const handleManualSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const trimmedCode =
-      manualCode.trim() ||
-      `KL-۱۴۰۵-${toPersianDigits(Math.floor(100000 + Math.random() * 899999))}`;
-
     const pickedCase = SEPEHR_CASES.find((c) => c.code === manualCaseRef);
     const finalTitle =
       manualTitle.trim() || pickedCase?.shortTitle || 'پرونده افزوده‌شده به‌صورت دستی';
@@ -560,9 +585,17 @@ export const SepehrCases: React.FC<SepehrCasesProps> = ({
     const persianDate = toPersianDigits(manualDate.trim() || getSystemDatePersian());
     const persianTime = getSystemTimePersian();
 
+    const trimmedCode =
+      manualCode.trim() ||
+      generateCaseDossierCode({
+        caseTypeCode: pickedCase?.code,
+        title: finalTitle,
+        createdAt: persianDate,
+      });
+
     const newItem: SepehrTrackedCase = {
       id: `manual-${nowTs}`,
-      trackingCode: toPersianDigits(trimmedCode),
+      trackingCode: trimmedCode,
       caseTypeCode: pickedCase?.code,
       title: finalTitle,
       station: stationName,
@@ -771,6 +804,45 @@ export const SepehrCases: React.FC<SepehrCasesProps> = ({
             </button>
           </div>
 
+          {/* Compact Vehicle & Motorcycle Release Tracking + Quick Request */}
+          <div className="flex flex-col gap-2 rounded-2xl border border-cyan-200/90 bg-cyan-50/50 p-3.5 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-center gap-2.5">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-cyan-600 text-white">
+                <CarFront className="h-4.5 w-4.5" />
+              </div>
+              <div>
+                <div className="text-xs font-extrabold text-slate-900">
+                  ترخیص خودرو و موتورسیکلت
+                </div>
+                <div className="tabular-nums text-[10.5px] text-slate-600">
+                  {toPersianDigits(vehicleReleaseCount)} پرونده ترخیص جاری · تکمیل مدارک و رفع توقیف
+                </div>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  onChangeViewMode('active');
+                  setTrackFilter('vehicle_release');
+                  setExpandedId(null);
+                }}
+                className="min-h-[36px] rounded-xl border border-cyan-300 bg-white px-3 text-xs font-bold text-cyan-800 hover:bg-cyan-50"
+              >
+                پیگیری ترخیص
+              </button>
+              {onOpenVehicleRelease && (
+                <button
+                  type="button"
+                  onClick={onOpenVehicleRelease}
+                  className="min-h-[36px] rounded-xl bg-cyan-600 px-3 text-xs font-bold text-white hover:bg-cyan-700"
+                >
+                  درخواست ترخیص
+                </button>
+              )}
+            </div>
+          </div>
+
           {/* Single Compact Manual Case Registration Row */}
           <button
             type="button"
@@ -937,6 +1009,45 @@ export const SepehrCases: React.FC<SepehrCasesProps> = ({
                 افزودن پرونده حضوری
               </span>
             </button>
+          </div>
+
+          {/* Dedicated Car & Motorcycle Release Request / Tracking Strip */}
+          <div className="flex flex-col gap-3 rounded-3xl border border-cyan-200 bg-gradient-to-l from-cyan-50/80 via-white to-white p-4 shadow-xs sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-start gap-3">
+              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-cyan-600 text-white shadow-xs">
+                <CarFront className="h-5 w-5" />
+              </div>
+              <div>
+                <h3 className="text-sm font-extrabold text-slate-900">
+                  درخواست و پیگیری ترخیص خودرو و موتورسیکلت (تکمیل پرونده پارکینگ)
+                </h3>
+                <p className="mt-0.5 text-[11px] leading-relaxed text-slate-600">
+                  تشکیل و تکمیل پرونده وسیله نقلیه متوقف‌شده با ثبت علت توقیف و پیگیری ترخیص از پارکینگ ({toPersianDigits(vehicleReleaseCount)} پرونده جاری)
+                </p>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  onChangeViewMode('active');
+                  setTrackFilter('vehicle_release');
+                  setExpandedId(null);
+                }}
+                className="min-h-[40px] rounded-xl border border-cyan-300 bg-white px-3.5 text-xs font-bold text-cyan-800 transition hover:bg-cyan-50"
+              >
+                پیگیری پرونده‌های ترخیص ({toPersianDigits(vehicleReleaseCount)})
+              </button>
+              {onOpenVehicleRelease && (
+                <button
+                  type="button"
+                  onClick={onOpenVehicleRelease}
+                  className="min-h-[40px] rounded-xl bg-cyan-600 px-3.5 text-xs font-bold text-white shadow-xs transition hover:bg-cyan-700"
+                >
+                  ثبت درخواست جدید ترخیص
+                </button>
+              )}
+            </div>
           </div>
         </div>
       )}
@@ -1309,7 +1420,7 @@ export const SepehrCases: React.FC<SepehrCasesProps> = ({
           <form onSubmit={handleManualSubmit} className="mt-5 space-y-4">
             <div>
               <label className="text-xs font-bold text-slate-800">
-                کد پرونده کلانتری یا شماره رهگیری کلانتری مجازی (سپهر) *
+                شماره کلاسه پرونده یا کد پیگیری کلانتری (در صورت خالی ماندن، خودکار صادر می‌شود)
               </label>
               <input
                 type="text"
@@ -1318,7 +1429,7 @@ export const SepehrCases: React.FC<SepehrCasesProps> = ({
                   setManualCode(e.target.value);
                   setFormError('');
                 }}
-                placeholder="مثلاً ۱۴۰۵/۱۰۷/۴۸۲۹ یا SPR-1405-482910"
+                placeholder="مثلاً STC-431280-14050825 یا ۱۴۰۵/۱۰۷/۴۸۲۹"
                 className="tabular-nums mt-1.5 h-11 w-full rounded-xl border border-slate-300 px-3 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
               />
             </div>
@@ -1496,6 +1607,7 @@ export const SepehrCases: React.FC<SepehrCasesProps> = ({
                   {[
                     { id: 'all', label: 'همه' },
                     { id: 'complaint', label: 'شکایت' },
+                    { id: 'vehicle_release', label: 'ترخیص خودرو/موتور' },
                     { id: 'judicial_order', label: 'احکام قضایی' },
                     { id: 'judicial_referral', label: 'مرجوعه قضایی' },
                     { id: 'police_service', label: 'خدمات انتظامی' },
@@ -1569,6 +1681,11 @@ export const SepehrCases: React.FC<SepehrCasesProps> = ({
                 {[
                   { id: 'all', label: 'همه پرونده‌های جاری', activeCls: 'bg-slate-900 text-white' },
                   { id: 'complaint', label: 'شکایت و اعلام جرم', activeCls: 'bg-blue-600 text-white' },
+                  {
+                    id: 'vehicle_release',
+                    label: `ترخیص خودرو و موتور (${toPersianDigits(vehicleReleaseCount)})`,
+                    activeCls: 'bg-cyan-600 text-white',
+                  },
                   {
                     id: 'judicial_order',
                     label: 'احکام قضایی (جلب، پلمپ...)',
@@ -1704,7 +1821,9 @@ export const SepehrCases: React.FC<SepehrCasesProps> = ({
                                 {visual.primaryLabel}
                               </span>
                               <span aria-hidden="true">·</span>
-                              <span className="tabular-nums">{item.trackingCode}</span>
+                              <span dir="ltr" className="tabular-nums font-bold text-slate-700">
+                                {item.trackingCode}
+                              </span>
                               {issuedCerts.length > 0 && (
                                 <>
                                   <span aria-hidden="true">·</span>
@@ -1841,8 +1960,11 @@ export const SepehrCases: React.FC<SepehrCasesProps> = ({
                           </div>
 
                           <div className="flex items-center gap-2 text-[11px] font-bold text-slate-500">
-                            <span className="tabular-nums rounded-md bg-slate-100 px-2 py-0.5 text-slate-800">
-                              کد: {item.trackingCode}
+                            <span className="tabular-nums inline-flex items-center gap-1 rounded-md bg-slate-100 px-2 py-0.5 text-slate-800">
+                              <span>کلاسه:</span>
+                              <span dir="ltr" className="font-mono font-extrabold text-blue-900">
+                                {item.trackingCode}
+                              </span>
                             </span>
                             <span className="inline-flex items-center gap-1 text-blue-700">
                               <span>{isExpanded ? 'بستن' : 'مشاهده جزئیات'}</span>
@@ -1914,7 +2036,9 @@ export const SepehrCases: React.FC<SepehrCasesProps> = ({
                       <div className="space-y-4 border-t border-slate-200 bg-slate-50/70 p-4 sm:p-5">
                         {((item.relatedCaseTitles && item.relatedCaseTitles.length > 0) ||
                           (item.beneficiary &&
-                            (!item.beneficiary.isSelf || Boolean(item.beneficiary.facePhotoDataUrl)))) && (
+                            (!item.beneficiary.isSelf ||
+                              Boolean(item.beneficiary.facePhotoDataUrl) ||
+                              Boolean(item.beneficiary.faceVideoDataUrl)))) && (
                           <div className="flex flex-wrap gap-2">
                             {item.relatedCaseTitles && item.relatedCaseTitles.length > 0 && (
                               <div className="inline-flex items-center gap-1.5 rounded-xl border border-blue-200 bg-blue-50 px-3 py-1.5 text-[11px] font-bold text-blue-800">
@@ -1924,15 +2048,26 @@ export const SepehrCases: React.FC<SepehrCasesProps> = ({
                             )}
                             {item.beneficiary &&
                               (!item.beneficiary.isSelf ||
-                                Boolean(item.beneficiary.facePhotoDataUrl)) && (
+                                Boolean(item.beneficiary.facePhotoDataUrl) ||
+                                Boolean(item.beneficiary.faceVideoDataUrl)) && (
                               <div className="flex w-full flex-wrap items-center gap-3 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2.5 text-[11px] font-bold text-amber-950">
-                                {item.beneficiary.facePhotoDataUrl && (
-                                  <img
-                                    src={item.beneficiary.facePhotoDataUrl}
-                                    alt={`تصویر چهره ${item.beneficiary.fullName}`}
-                                    referrerPolicy="no-referrer"
-                                    className="h-12 w-12 shrink-0 rounded-xl border border-amber-300 bg-white object-cover"
+                                {item.beneficiary.faceVideoDataUrl ? (
+                                  <video
+                                    src={item.beneficiary.faceVideoDataUrl}
+                                    poster={item.beneficiary.facePhotoDataUrl}
+                                    controls
+                                    playsInline
+                                    className="h-16 w-24 shrink-0 rounded-xl border border-amber-300 bg-black object-cover"
                                   />
+                                ) : (
+                                  item.beneficiary.facePhotoDataUrl && (
+                                    <img
+                                      src={item.beneficiary.facePhotoDataUrl}
+                                      alt={`تصویر چهره ${item.beneficiary.fullName}`}
+                                      referrerPolicy="no-referrer"
+                                      className="h-12 w-12 shrink-0 rounded-xl border border-amber-300 bg-white object-cover"
+                                    />
+                                  )
                                 )}
                                 <div className="min-w-0 flex-1 space-y-0.5">
                                   <div className="flex items-center gap-1.5">
@@ -1959,12 +2094,24 @@ export const SepehrCases: React.FC<SepehrCasesProps> = ({
                                         تلفن: {toPersianDigits(item.beneficiary.contactPhone)}
                                       </span>
                                     )}
-                                    {item.beneficiary.facePhotoDataUrl && (
-                                      <span className="font-bold text-emerald-700">
-                                        تصویر چهره با دوربین ثبت و احراز شده است
+                                    {item.beneficiary.faceVideoDataUrl ? (
+                                      <span className="inline-flex items-center gap-1 font-bold text-emerald-700">
+                                        <Video className="h-3 w-3" />
+                                        <span>فیلم کوتاه احراز هویت و قرائت متن ثبت شد</span>
                                       </span>
+                                    ) : (
+                                      item.beneficiary.facePhotoDataUrl && (
+                                        <span className="font-bold text-emerald-700">
+                                          تصویر چهره با دوربین ثبت و احراز شده است
+                                        </span>
+                                      )
                                     )}
                                   </div>
+                                  {item.beneficiary.faceVideoReadPrompt && (
+                                    <div className="text-[10px] font-medium text-slate-600">
+                                      متن قرائت‌شده: «{item.beneficiary.faceVideoReadPrompt}»
+                                    </div>
+                                  )}
                                 </div>
                               </div>
                             )}
@@ -2349,8 +2496,168 @@ export const SepehrCases: React.FC<SepehrCasesProps> = ({
                           />
                         )}
 
+                        {/* B0. 110 REPORT NEWS CODE & FORENSIC MEDICINE -> PROSECUTOR BOX */}
+                        {(item.is110Report || item.case110NewsCode) && (
+                          <div className="space-y-2.5 rounded-2xl border border-sky-200 bg-sky-50/75 p-4 text-xs text-sky-950">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex items-center gap-2 font-extrabold">
+                                <PhoneCall className="h-4 w-4 text-sky-700" />
+                                <span>گزارش فوریتی ۱۱۰ و پیگیری پزشکی قانونی</span>
+                              </div>
+                              {item.case110NewsCode && (
+                                <span className="tabular-nums rounded-lg border border-sky-300 bg-white px-2.5 py-1 text-[11px] font-extrabold text-sky-900">
+                                  کد خبر پیامک‌شده: {item.case110NewsCode}
+                                </span>
+                              )}
+                            </div>
+
+                            {item.sms110SentAt && (
+                              <div className="text-[11px] text-sky-800">
+                                پیامک کد خبر در تاریخ <strong className="tabular-nums">{item.sms110SentAt}</strong> به شماره همراه متقاضی ارسال گردید.
+                              </div>
+                            )}
+
+                            {item.forensicStage === 'code_sms_sent' && onUploadForensicCertificate && (
+                              <div className="space-y-2 rounded-xl border border-sky-200 bg-white p-3">
+                                <p className="text-[11px] leading-relaxed text-slate-700">
+                                  با ارائه <strong>کد خبر ({item.case110NewsCode})</strong> به مرکز پزشکی قانونی مراجعه کنید و پس از دریافت گواهی، تصویر یا فایل گواهی پزشکی قانونی را بارگذاری نمایید تا پرونده توسط افسر تحقیق برای دادسرا ارسال شود.
+                                </p>
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <label className="inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-xl bg-sky-600 px-3.5 py-2 text-xs font-bold text-white transition hover:bg-sky-700">
+                                    <Paperclip className="h-3.5 w-3.5" />
+                                    <span>بارگذاری گواهی پزشکی قانونی</span>
+                                    <input
+                                      type="file"
+                                      className="hidden"
+                                      onChange={(e) => {
+                                        const f = e.target.files?.[0];
+                                        if (f) onUploadForensicCertificate(item.id, f.name);
+                                      }}
+                                    />
+                                  </label>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      onUploadForensicCertificate(
+                                        item.id,
+                                        `گواهی-پزشکی-قانونی-${item.case110NewsCode || '110'}.pdf`
+                                      )
+                                    }
+                                    className="min-h-[38px] rounded-xl border border-sky-300 bg-sky-50 px-3 text-[11px] font-bold text-sky-800 hover:bg-sky-100"
+                                  >
+                                    ثبت آزمایشی گواهی پزشکی قانونی
+                                  </button>
+                                </div>
+                              </div>
+                            )}
+
+                            {item.forensicStage === 'citizen_uploaded_cert' && (
+                              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-[11px] font-bold text-emerald-900">
+                                <span>
+                                  گواهی پزشکی قانونی ({item.forensicCertFileName}) پیوست شد · در نوبت ارسال به دادسرا توسط مأمور پرونده
+                                </span>
+                                {item.forensicUploadedAt && (
+                                  <span className="tabular-nums text-[10px]">{item.forensicUploadedAt}</span>
+                                )}
+                              </div>
+                            )}
+
+                            {item.forensicStage === 'sent_to_prosecutor' && (
+                              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-purple-200 bg-purple-50 px-3 py-2 text-[11px] font-bold text-purple-900">
+                                <span>
+                                  پرونده ۱۱۰ به همراه گواهی پزشکی قانونی ({item.forensicCertFileName || 'پیوست'}) رسماً به دادسرا ارسال شد.
+                                </span>
+                                {item.prosecutorSentAt && (
+                                  <span className="tabular-nums text-[10px]">{item.prosecutorSentAt}</span>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        )}
+
+                        {/* B0b. SUBJECT MISMATCH REMAND ALERT (RETURNED BY OFFICER) */}
+                        {item.subjectMismatchReturn && (
+                          <div className="space-y-2.5 rounded-2xl border border-rose-300 bg-rose-50/85 p-4 text-xs text-rose-950">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex items-center gap-2 font-extrabold">
+                                <AlertTriangle className="h-4.5 w-4.5 shrink-0 text-rose-600" />
+                                <span>مرجوعی کلانتری بابت عدم تطابق موضوع پرونده</span>
+                              </div>
+                              <span className="tabular-nums text-[10px] font-bold text-rose-700">
+                                {item.subjectMismatchReturn.returnedBy} · {item.subjectMismatchReturn.returnedAt}
+                              </span>
+                            </div>
+
+                            <p className="rounded-xl border border-rose-200 bg-white p-3 text-xs leading-relaxed text-slate-800">
+                              {item.subjectMismatchReturn.reason}
+                            </p>
+
+                            {item.subjectMismatchReturn.suggestedCaseTitle && (
+                              <div className="rounded-xl border border-emerald-200 bg-emerald-50/80 px-3 py-2 text-[11px] font-bold text-emerald-900">
+                                موضوع صحیح پیشنهادی کلانتری:{' '}
+                                <strong>
+                                  {item.subjectMismatchReturn.suggestedCaseTitle} (
+                                  {item.subjectMismatchReturn.suggestedCaseCode})
+                                </strong>
+                              </div>
+                            )}
+
+                            {onResolveSubjectMismatch && (
+                              <div className="space-y-2">
+                                <input
+                                  type="text"
+                                  value={replyDrafts[item.id] || ''}
+                                  onChange={(e) =>
+                                    setReplyDrafts((prev) => ({
+                                      ...prev,
+                                      [item.id]: e.target.value,
+                                    }))
+                                  }
+                                  placeholder="توضیح تکمیلی شما (اختیاری)..."
+                                  className="h-10 w-full rounded-xl border border-rose-200 bg-white px-3 text-xs focus:border-blue-600 focus:outline-none"
+                                />
+                                <div className="flex flex-wrap items-center gap-2">
+                                  {item.subjectMismatchReturn.suggestedCaseCode && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        onResolveSubjectMismatch(
+                                          item.id,
+                                          true,
+                                          (replyDrafts[item.id] || '').trim()
+                                        );
+                                        setReplyDrafts((prev) => ({ ...prev, [item.id]: '' }));
+                                      }}
+                                      className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 text-xs font-bold text-white hover:bg-emerald-700"
+                                    >
+                                      <CheckCircle2 className="h-3.5 w-3.5" />
+                                      <span>پذیرش موضوع صحیح و ارسال مجدد</span>
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      onResolveSubjectMismatch(
+                                        item.id,
+                                        false,
+                                        (replyDrafts[item.id] || '').trim() ||
+                                          'توضیحات متقاضی ثبت و جهت بررسی مجدد به کلانتری ارسال شد.'
+                                      );
+                                      setReplyDrafts((prev) => ({ ...prev, [item.id]: '' }));
+                                    }}
+                                    className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-rose-300 bg-white px-3.5 text-xs font-bold text-rose-800 hover:bg-rose-100"
+                                  >
+                                    <Send className="h-3.5 w-3.5" />
+                                    <span>ارسال توضیح بدون تغییر موضوع</span>
+                                  </button>
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        )}
+
                         {/* B1. RETURNED-TO-CITIZEN QUESTION ALERT & REPLY BOX */}
-                        {visual.isReturned && item.returnedQuestion && (
+                        {visual.isReturned && !item.subjectMismatchReturn && item.returnedQuestion && (
                           <div className="space-y-2.5 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-xs text-amber-950">
                             <div className="flex items-start gap-2 font-extrabold">
                               <AlertTriangle className="mt-0.5 h-4.5 w-4.5 shrink-0 text-amber-600" />

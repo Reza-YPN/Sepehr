@@ -22,6 +22,27 @@ export interface SakhaPriorComplaintItem {
   isSimilarTopic: boolean;
 }
 
+export interface Sakha110CallRecord {
+  id: string;
+  newsCode: string;
+  callDate: string;
+  callTime: string;
+  topic: string;
+  location: string;
+  stationName: string;
+  outcome: string;
+}
+
+export interface SakhaWitnessRecord {
+  id: string;
+  caseTrackingCode: string;
+  caseTitle: string;
+  stationName: string;
+  testimonyDate: string;
+  roleDetail: string;
+  statusLabel: string;
+}
+
 export interface SakhaCitizenHistoryReport {
   citizenName: string;
   nationalId: string;
@@ -29,11 +50,17 @@ export interface SakhaCitizenHistoryReport {
   totalRecordsCount: number;
   priorComplaintsCount: number;
   priorServicesCount: number;
+  complainantCount: number;
+  complainantSummary: string;
+  call110Count: number;
+  witnessCount: number;
   activeCount: number;
   closedCount: number;
   sanaReferredCount: number;
   similarTopicCount: number;
   items: SakhaPriorComplaintItem[];
+  call110Records: Sakha110CallRecord[];
+  witnessRecords: SakhaWitnessRecord[];
 }
 
 function classifySakhaKindAndSection(item: SepehrTrackedCase): {
@@ -94,14 +121,19 @@ function classifySakhaKindAndSection(item: SepehrTrackedCase): {
   };
 }
 
-function getSakhaArchiveTemplates(
-  normalizedNid: string,
-  currentStation: string
-): Array<Omit<SakhaPriorComplaintItem, 'isSimilarTopic'> & { categoryKeywords: string[] }> {
+function getNationalIdSeed(normalizedNid: string): number {
   let seed = 0;
   for (let i = 0; i < normalizedNid.length; i++) {
     seed = (seed * 31 + normalizedNid.charCodeAt(i)) >>> 0;
   }
+  return seed;
+}
+
+function getSakhaArchiveTemplates(
+  normalizedNid: string,
+  currentStation: string
+): Array<Omit<SakhaPriorComplaintItem, 'isSimilarTopic'> & { categoryKeywords: string[] }> {
+  const seed = getNationalIdSeed(normalizedNid);
 
   const primaryArchive: Array<
     Omit<SakhaPriorComplaintItem, 'isSimilarTopic'> & { categoryKeywords: string[] }
@@ -129,7 +161,7 @@ function getSakhaArchiveTemplates(
       recordKind: 'شکایت انتظامی',
       sakhaSection: 'خدمات پلیس پیشگیری · پرونده‌های اجتماعی و صلح و سازش',
       stationName: currentStation || 'کلانتری ۱۲۶ تهرانپارس',
-      departmentLabel: 'دایره اجتماعی و مددکاری',
+      departmentLabel: 'دایره اجتماعی کلانتری',
       filedDate: '۱۴۰۴/۰۵/۱۸',
       statusLabel: 'مختومه · منجر به صلح و سازش در کلانتری',
       statusTone: 'closed',
@@ -153,11 +185,72 @@ function getSakhaArchiveTemplates(
     },
   ];
 
-  // For demo consistency, return 2 records for default citizen (who already has live cases) and 3 for other test IDs
   if (normalizedNid === '0081234567') {
     return primaryArchive.slice(0, 2);
   }
   return seed % 2 === 0 ? primaryArchive : primaryArchive.slice(0, 2);
+}
+
+function getSakha110CallArchive(
+  normalizedNid: string,
+  currentStation: string
+): Sakha110CallRecord[] {
+  if (!normalizedNid) return [];
+  const seed = getNationalIdSeed(normalizedNid);
+  const records: Sakha110CallRecord[] = [
+    {
+      id: `call110-${normalizedNid}-1`,
+      newsCode: `۱۱0-${toPersianDigits(4041200 + (seed % 8900))}`,
+      callDate: '۱۴۰۴/۱۰/۱۴',
+      callTime: '۲۱:۴۰',
+      topic: 'اعلام سد معبر و درگیری لفظی در پارکینگ مجتمع',
+      location: 'تهرانپارس، خیابان فرجام شرقی',
+      stationName: currentStation || 'کلانتری ۱۲۶ تهرانپارس',
+      outcome: 'اعزام واحد گشت ۱۱۰ · تنظیم گزارش و رفع موضوع در محل',
+    },
+    {
+      id: `call110-${normalizedNid}-2`,
+      newsCode: `۱۱0-${toPersianDigits(4038400 + ((seed * 5) % 9500))}`,
+      callDate: '۱۴۰۳/۰۸/۰۶',
+      callTime: '۱۵:۱۲',
+      topic: 'گزارش پارک خودروی مشکوک مقابل درب منزل',
+      location: 'بزرگراه رسالت، خروجی باقری',
+      stationName: 'کلانتری ۱۴۴ جوادیه تهرانپارس',
+      outcome: 'بررسی پلاک توسط مرکز پیام و تماس با مالک خودرو',
+    },
+  ];
+
+  return seed % 3 === 0 ? records : records.slice(0, 1);
+}
+
+function getSakhaWitnessArchive(
+  normalizedNid: string,
+  currentStation: string
+): SakhaWitnessRecord[] {
+  if (!normalizedNid) return [];
+  const seed = getNationalIdSeed(normalizedNid);
+  const pool: SakhaWitnessRecord[] = [
+    {
+      id: `wit-${normalizedNid}-1`,
+      caseTrackingCode: `STR-${519200 + (seed % 70000)}-14040629`,
+      caseTitle: 'تصادف خسارتی و ترک صحنه در تقاطع رشید',
+      stationName: currentStation || 'کلانتری ۱۲۶ تهرانپارس',
+      testimonyDate: '۱۴۰۴/۰۶/۲۹',
+      roleDetail: 'شاهد عینی حاضر در صحنه (تنظیم اظهارنامه گواه در کلانتری)',
+      statusLabel: 'گواهی ثبت و به پرونده خسارت‌دیده پیوست شد',
+    },
+    {
+      id: `wit-${normalizedNid}-2`,
+      caseTrackingCode: `SGB-${641100 + ((seed * 3) % 60000)}-14030411`,
+      caseTitle: 'نزاع و توهین در واحد صنفی همجوار',
+      stationName: 'کلانتری ۱۲۷ نارمک',
+      testimonyDate: '۱۴۰۳/۰۴/۱۱',
+      roleDetail: 'شاهد معرفی‌شده توسط شاکی (اخذ اظهارات کتبی)',
+      statusLabel: 'مختومه با استماع شهادت در دایره تجسس',
+    },
+  ];
+
+  return normalizedNid === '0081234567' || seed % 2 === 1 ? pool.slice(0, 1) : pool;
 }
 
 export function buildCitizenSakhaPriorHistory(
@@ -234,6 +327,23 @@ export function buildCitizenSakhaPriorHistory(
     };
   });
 
+  // Live 110 calls for the same citizen
+  const live110Calls: Sakha110CallRecord[] = matchingSystemCases
+    .filter((c) => c.is110Report || c.case110NewsCode)
+    .map((c) => ({
+      id: `live-110-${c.id}`,
+      newsCode: c.case110NewsCode || c.trackingCode,
+      callDate: c.createdAt,
+      callTime: 'ثبت سیستمی',
+      topic: c.title,
+      location: c.station,
+      stationName: c.station,
+      outcome:
+        c.forensicStage === 'sent_to_prosecutor'
+          ? 'ارجاع به دادسرا پس از طی پزشکی قانونی'
+          : c.stageLabel,
+    }));
+
   // 2. Historical records from Sakha (خدمات الکترونیک انتظامی — بخش خدمات پلیس پیشگیری)
   const effectiveNid = targetNid || '0081234567';
   const archiveTemplates = targetNid
@@ -278,6 +388,41 @@ export function buildCitizenSakhaPriorHistory(
   ).length;
   const similarTopicCount = combinedItems.filter((x) => x.isSimilarTopic).length;
 
+  const call110Records = [...live110Calls, ...getSakha110CallArchive(effectiveNid, currentCase.station)];
+
+  // Live witness check across other cases' narrative/witness details
+  const liveWitnessRecords: SakhaWitnessRecord[] = allCases
+    .filter((c) => {
+      if (c.id === currentCase.id) return false;
+      const detailsText = (c.filledDetails || [])
+        .flatMap((s) => s.items.map((it) => `${it.label} ${it.value}`))
+        .join(' ');
+      return (
+        (targetNid && detailsText.includes(targetNid)) ||
+        (targetName && detailsText.includes('شاهد') && detailsText.includes(targetName))
+      );
+    })
+    .map((c) => ({
+      id: `live-wit-${c.id}`,
+      caseTrackingCode: c.trackingCode,
+      caseTitle: c.title,
+      stationName: c.station,
+      testimonyDate: c.createdAt,
+      roleDetail: 'درج‌شده به‌عنوان شاهد در مندرجات پرونده',
+      statusLabel: c.stageLabel,
+    }));
+
+  const witnessRecords = [
+    ...liveWitnessRecords,
+    ...getSakhaWitnessArchive(effectiveNid, currentCase.station),
+  ];
+
+  const complainantCount = priorComplaintsCount;
+  const complainantSummary =
+    complainantCount > 0
+      ? `${toPersianDigits(complainantCount)} سابقه طرح شکایت با کد ملی متقاضی (${toPersianDigits(activeCount)} جاری · ${toPersianDigits(closedCount + sanaReferredCount)} مختومه/ثنا)`
+      : 'فاقد سابقه شاکی بودن قبلی';
+
   return {
     citizenName: targetName,
     nationalId: targetNid ? toPersianDigits(targetNid) : 'ثبت‌نشده (تستی)',
@@ -287,10 +432,16 @@ export function buildCitizenSakhaPriorHistory(
     totalRecordsCount: combinedItems.length,
     priorComplaintsCount,
     priorServicesCount,
+    complainantCount,
+    complainantSummary,
+    call110Count: call110Records.length,
+    witnessCount: witnessRecords.length,
     activeCount,
     closedCount,
     sanaReferredCount,
     similarTopicCount,
     items: combinedItems,
+    call110Records,
+    witnessRecords,
   };
 }

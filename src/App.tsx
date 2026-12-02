@@ -11,6 +11,7 @@ import { OfficerAiChatbot } from './components/OfficerAiChatbot';
 import {
   AssistantContextPayload,
   CaseCertificateRecord,
+  CaseClassificationType,
   CaseSurveyResponse,
   CaseTimelineEvent,
   OfficerNoteRecord,
@@ -18,11 +19,15 @@ import {
   SepehrCaseDef,
   SepehrNotification,
   SepehrTrackedCase,
+  StationAdminSettings,
   StationDepartmentId,
+  StationNewsItem,
 } from './types/sepehr';
+import { getCaseByCode } from './data/sepehrCatalog';
 import { toPersianDigits } from './utils/validators';
 import { getSystemDatePersian, getSystemTimePersian } from './utils/dateTime';
 import {
+  DEFAULT_ADMIN_SETTINGS,
   DEFAULT_CITIZEN_SESSION,
   buildQuickSwitchOfficerSession,
   getDepartmentDef,
@@ -31,6 +36,11 @@ import {
   resolveSessionByNationalId,
 } from './utils/officerAccess';
 import { isTheftInsuranceCase } from './utils/sepehrRules';
+import {
+  generateCaseDossierCode,
+  remapDossierCodeForSubject,
+  upgradeLegacyDossierCode,
+} from './utils/caseDossierCode';
 
 type AppScreen = 'home' | 'login' | 'sepehr' | 'wizard' | 'officer';
 export type SepehrUiMode = 'classic' | 'simple';
@@ -39,11 +49,38 @@ const STORAGE_KEY = 'sepehr_tracked_cases_v5';
 const PREV_STORAGE_KEY = 'sepehr_tracked_cases_v4';
 const NOTIF_STORAGE_KEY = 'sepehr_notifications_v2';
 const UI_MODE_STORAGE_KEY = 'sepehr_ui_mode_v1';
+const ADMIN_SETTINGS_STORAGE_KEY = 'sepehr_station_admin_settings_v1';
+const STATION_NEWS_STORAGE_KEY = 'sepehr_station_news_v1';
+
+const INITIAL_STATION_NEWS: StationNewsItem[] = [
+  {
+    id: 'news-imp-1',
+    kind: 'important',
+    title: 'آتش‌سوزی انبار مصالح و لوازم تجاری در خیابان جشنواره',
+    summary:
+      'گزارش حریق گسترده در انبار خیابان جشنواره واصل شد؛ عوامل گشت کلانتری و آتش‌نشانی در محل مستقر شده و نیاز به هماهنگی قضایی و بررسی علت حادثه است.',
+    location: 'تهرانپارس، خیابان جشنواره، نبش کوچه ۱۲ متری',
+    reportedBy: 'واحد گشت و افسر ۱۱٠ کلانتری ۱۲۶',
+    createdAt: '۱۴۰۵/۰۸/۲۵ · ۱۲:۱۵',
+    status: 'new_chief',
+  },
+  {
+    id: 'news-norm-1',
+    kind: 'normal',
+    title: 'گزارش گشت شبانه و پیشگیری از سرقت در بلوار پروین',
+    summary:
+      'در گشت‌زنی هدفمند شبانه واحد پیشگیری، سه مورد رهاسازی خودروی باز تذکر داده شد و وضعیت معابر فرعی ایمن‌سازی گردید.',
+    location: 'بلوار پروین، محدوده کلانتری ۱۲۶ تهرانپارس',
+    reportedBy: 'واحد گشت انتظامی کلانتری ۱۲۶',
+    createdAt: '۱۴۰۵/۰۸/۲۵ · ۰۴:۳۰',
+    status: 'new_chief',
+  },
+];
 
 const INITIAL_SAMPLE_CASES: SepehrTrackedCase[] = [
   {
     id: 'sample-active-pending',
-    trackingCode: 'SPR-۱۴۰۵-۴۳۰۰۱۲',
+    trackingCode: 'SPH-430012-14050825',
     caseTypeCode: 'CR-24',
     title: 'مزاحمت تلفنی یا پیامکی',
     station: 'کلانتری ۱۲۶ تهرانپارس',
@@ -98,7 +135,7 @@ const INITIAL_SAMPLE_CASES: SepehrTrackedCase[] = [
   },
   {
     id: 'sample-active-service',
-    trackingCode: 'SPR-۱۴۰۵-۴۲۶۸۱۰',
+    trackingCode: 'SHT-426810-14050825',
     caseTypeCode: 'SV-02',
     title: 'برگه حمل اثاثیه منزل',
     station: 'کلانتری ۱۲۶ تهرانپارس',
@@ -180,7 +217,7 @@ const INITIAL_SAMPLE_CASES: SepehrTrackedCase[] = [
   },
   {
     id: 'sample-active-judicial-order',
-    trackingCode: 'SPR-۱۴۰۵-۴۲۱۵۹۰',
+    trackingCode: 'SAW-421590-14050824',
     caseTypeCode: 'SV-27',
     title: 'اجرای حکم جلب و دستور قضایی',
     station: 'کلانتری ۱۰۷ فلسطین',
@@ -243,7 +280,7 @@ const INITIAL_SAMPLE_CASES: SepehrTrackedCase[] = [
   },
   {
     id: 'sample-active-returned',
-    trackingCode: 'SPR-۱۴۰۵-۴۱۷۸۹۰',
+    trackingCode: 'SPA-417890-14050824',
     caseTypeCode: 'CR-19',
     title: 'درگیری و آسیب بدنی (ضرب و جرح)',
     station: 'کلانتری ونک',
@@ -331,7 +368,7 @@ const INITIAL_SAMPLE_CASES: SepehrTrackedCase[] = [
   },
   {
     id: 'sample-active-judicial-ref',
-    trackingCode: 'SPR-۱۴۰۵-۴۰۹۳۲۰',
+    trackingCode: 'SFR-409320-14050823',
     caseTypeCode: 'SV-17',
     title: 'تحقیق بازگشت به زندگی مشترک (مرجوعه دادگاه)',
     station: 'کلانتری ۱۱۸ ستارخان',
@@ -385,7 +422,7 @@ const INITIAL_SAMPLE_CASES: SepehrTrackedCase[] = [
   },
   {
     id: 'sample-active-1',
-    trackingCode: 'SPR-۱۴۰۵-۳۹۱۲۰۴',
+    trackingCode: 'STA-391204-14050823',
     caseTypeCode: 'CR-03',
     relatedCaseCodes: ['CR-28'],
     relatedCaseTitles: ['خسارت و تخریب اموال'],
@@ -515,7 +552,7 @@ const INITIAL_SAMPLE_CASES: SepehrTrackedCase[] = [
   },
   {
     id: 'sample-closed-1',
-    trackingCode: 'SPR-۱۴۰۵-۱۰۴۸۱۲',
+    trackingCode: 'SLP-104812-14050715',
     caseTypeCode: 'SV-01',
     title: 'گم شدن یک پلاک خودرو',
     station: 'کلانتری ۱۱۸ ستارخان',
@@ -572,7 +609,7 @@ const INITIAL_SAMPLE_CASES: SepehrTrackedCase[] = [
       {
         section: 'اطلاعات پرونده',
         items: [
-          { label: 'کد پیگیری', value: 'SPR-۱۴۰۵-۱۰۴۸۱۲' },
+          { label: 'شماره کلاسه', value: 'SLP-104812-14050715' },
           { label: 'نتیجه', value: 'صدور گواهی مفقودی تک‌پلاک' },
         ],
       },
@@ -580,7 +617,7 @@ const INITIAL_SAMPLE_CASES: SepehrTrackedCase[] = [
   },
   {
     id: 'sample-active-intel',
-    trackingCode: 'SPR-۱۴۰۵-۴۲۹۱۰۵',
+    trackingCode: 'SCH-429105-14050825',
     caseTypeCode: 'CR-26',
     title: 'تهدید و مزاحمت در فضای مجازی',
     station: 'کلانتری ۱۲۶ تهرانپارس',
@@ -623,7 +660,7 @@ const INITIAL_SAMPLE_CASES: SepehrTrackedCase[] = [
   },
   {
     id: 'sample-active-theft-lock',
-    trackingCode: 'SPR-۱۴۰۵-۴۳۱۲۸۰',
+    trackingCode: 'STC-431280-14050825',
     caseTypeCode: 'CR-01',
     title: 'سرقت خودرو',
     station: 'کلانتری ۱۰۷ فلسطین',
@@ -723,7 +760,7 @@ const INITIAL_NOTIFICATIONS: SepehrNotification[] = [
   {
     id: 'notif-init-1',
     caseId: 'sample-active-returned',
-    trackingCode: 'SPR-۱۴۰۵-۴۱۷۸۹۰',
+    trackingCode: 'SPA-417890-14050824',
     caseTitle: 'درگیری و آسیب بدنی (ضرب و جرح)',
     title: 'برگشت پرونده جهت پاسخ به سوال تکمیلی',
     message:
@@ -735,7 +772,7 @@ const INITIAL_NOTIFICATIONS: SepehrNotification[] = [
   {
     id: 'notif-init-2',
     caseId: 'sample-active-1',
-    trackingCode: 'SPR-۱۴۰۵-۳۹۱۲۰۴',
+    trackingCode: 'STA-391204-14050823',
     caseTitle: 'لوازم و داخل خودرو (ضبط و باتری)',
     title: 'پذیرش پرونده در پلیس آگاهی و صدور گواهی بیمه',
     message:
@@ -747,7 +784,7 @@ const INITIAL_NOTIFICATIONS: SepehrNotification[] = [
   {
     id: 'notif-init-3',
     caseId: 'sample-active-pending',
-    trackingCode: 'SPR-۱۴۰۵-۴۳۰۰۱۲',
+    trackingCode: 'SPH-430012-14050825',
     caseTitle: 'مزاحمت تلفنی یا پیامکی',
     title: 'پرونده در انتظار تایید کلانتری است',
     message:
@@ -795,27 +832,89 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
+  const [adminSettings, setAdminSettings] = useState<StationAdminSettings>(() => {
+    try {
+      const saved = localStorage.getItem(ADMIN_SETTINGS_STORAGE_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved) as Partial<StationAdminSettings>;
+        return {
+          ...DEFAULT_ADMIN_SETTINGS,
+          ...parsed,
+          caseClassLabels: {
+            ...DEFAULT_ADMIN_SETTINGS.caseClassLabels,
+            ...(parsed.caseClassLabels || {}),
+          },
+          newsSectionTitles: {
+            ...DEFAULT_ADMIN_SETTINGS.newsSectionTitles,
+            ...(parsed.newsSectionTitles || {}),
+          },
+        };
+      }
+    } catch {
+      // ignore storage read error
+    }
+    return DEFAULT_ADMIN_SETTINGS;
+  });
+
+  const [stationNews, setStationNews] = useState<StationNewsItem[]>(() => {
+    try {
+      const saved = localStorage.getItem(STATION_NEWS_STORAGE_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {
+      // ignore storage read error
+    }
+    return INITIAL_STATION_NEWS;
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(ADMIN_SETTINGS_STORAGE_KEY, JSON.stringify(adminSettings));
+    } catch {
+      // ignore storage write error
+    }
+  }, [adminSettings]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STATION_NEWS_STORAGE_KEY, JSON.stringify(stationNews));
+    } catch {
+      // ignore storage write error
+    }
+  }, [stationNews]);
+
   // [API_INTEGRATION_POINT: SEPEHR_CASES_LIST]
   // در نسخه عملیاتی به جای localStorage و داده نمونه، فهرست پرونده‌ها از سرور دریافت شود:
   // await fetchSepehrCasesApi() -> GET /api/v1/sepehr/cases (مرجع: src/services/apiIntegrations.ts)
   const [cases, setCases] = useState<SepehrTrackedCase[]>(() => {
     const sanitizeLegacy = (list: SepehrTrackedCase[]): SepehrTrackedCase[] =>
       list.map((c) => {
-        const cleanJson = JSON.stringify(c).replace(/افسر نگهبان/g, 'افسر ارجاع');
-        const normalized = JSON.parse(cleanJson) as SepehrTrackedCase;
+        const nextTrackingCode = upgradeLegacyDossierCode({
+          trackingCode: c.trackingCode,
+          caseTypeCode: c.caseTypeCode,
+          title: c.title,
+          createdAt: c.createdAt,
+        });
+        const upgraded =
+          nextTrackingCode !== c.trackingCode
+            ? { ...c, trackingCode: nextTrackingCode }
+            : c;
+
         if (
-          normalized.preliminaryStatus !== 'pending_station' &&
-          !normalized.assignedDepartmentId
+          upgraded.preliminaryStatus !== 'pending_station' &&
+          !upgraded.assignedDepartmentId
         ) {
-          const deptId = inferDefaultDepartmentForCase(normalized);
+          const deptId = inferDefaultDepartmentForCase(upgraded);
           const dept = getDepartmentDef(deptId);
           return {
-            ...normalized,
+            ...upgraded,
             assignedDepartmentId: deptId,
             assignedDepartmentLabel: dept?.title,
           };
         }
-        return normalized;
+        return upgraded;
       });
 
     try {
@@ -848,7 +947,15 @@ export default function App() {
       const saved = localStorage.getItem(NOTIF_STORAGE_KEY);
       if (saved) {
         const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed)) return parsed;
+        if (Array.isArray(parsed)) {
+          return parsed.map((n: SepehrNotification) => {
+            const matchedCase = cases.find((c) => c.id === n.caseId);
+            if (matchedCase && matchedCase.trackingCode !== n.trackingCode) {
+              return { ...n, trackingCode: matchedCase.trackingCode };
+            }
+            return n;
+          });
+        }
       }
     } catch {
       // ignore storage read error
@@ -1322,6 +1429,7 @@ export default function App() {
           preliminaryStatus: 'approved',
           assignedDepartmentId: dept.id,
           assignedDepartmentLabel: dept.title,
+          assignedOfficerRole: dept.role,
           referredByName: `${officerSession.rankTitle} ${officerSession.fullName}`,
           referredAt: `${todayPersian} · ${nowTime}`,
           referralNote: cleanNote || item.referralNote,
@@ -1772,6 +1880,527 @@ export default function App() {
     }
   };
 
+  // === جدید: کلاسه‌بندی سه‌گانه پرونده (۲۱ کلاسه / ۷ کلاسه / پلیس تخصصی) ===
+  const handleSetCaseClassification = (id: string, caseClass: CaseClassificationType) => {
+    const nowTime = getNowPersianTime();
+    const todayPersian = getSystemDatePersian();
+    const classLabel = adminSettings.caseClassLabels[caseClass];
+
+    setCases((prev) =>
+      prev.map((item) => {
+        if (item.id !== id) return item;
+        const ev: CaseTimelineEvent = {
+          id: `ev-cls-${Date.now()}`,
+          date: todayPersian,
+          time: nowTime,
+          title: `تعیین نوع کلاسه‌بندی: ${classLabel}`,
+          unit: officerSession.assignedUnit,
+          actionStatus: caseClass === 'specialized_police' ? 'transferred' : 'accepted',
+          description:
+            caseClass === 'class_21'
+              ? `پرونده در طبقه ${classLabel} ثبت و گزارش آن مستقیماً در کلانتری بایگانی شد.`
+              : caseClass === 'class_7'
+              ? `پرونده در طبقه ${classLabel} جهت رسیدگی و حل‌وفصل داخلی کلانتری قرار گرفت.`
+              : `پرونده جهت ارجاع مستقیم به پلیس تخصصی در طبقه ${classLabel} ثبت گردید.`,
+        };
+        return {
+          ...item,
+          caseClass,
+          targetReferralUnit:
+            caseClass === 'specialized_police'
+              ? item.targetReferralUnit || 'پلیس تخصصی آگاهی / فتا (ارجاع مستقیم)'
+              : item.targetReferralUnit,
+          timeline: [...(item.timeline || []), ev],
+        };
+      })
+    );
+  };
+
+  // === جدید: ارجاع پرونده به افسر تحقیق کلانتری (از سوی رئیس کلانتری / افسر ارجاع / افسر نگهبان) ===
+  const handleAssignToInvestigator = (id: string, note?: string) => {
+    const nowTime = getNowPersianTime();
+    const todayPersian = getSystemDatePersian();
+    const cleanNote = note?.trim();
+    let targetCase: SepehrTrackedCase | undefined;
+
+    setCases((prev) =>
+      prev.map((item) => {
+        if (item.id !== id) return item;
+        targetCase = item;
+        const nextViewed = Array.from(
+          new Set(
+            (item.viewedByRoles || [])
+              .filter((r) => r !== 'investigation_officer')
+              .concat(officerSession.role)
+          )
+        );
+        const ev: CaseTimelineEvent = {
+          id: `ev-inv-${Date.now()}`,
+          date: todayPersian,
+          time: nowTime,
+          title: 'ارجاع پرونده به افسر تحقیق کلانتری',
+          unit: officerSession.assignedUnit,
+          actionStatus: 'investigation',
+          description: cleanNote
+            ? `پرونده توسط ${officerSession.rankTitle} ${officerSession.fullName} به افسر تحقیق کلانتری ارجاع شد (${cleanNote}).`
+            : `پرونده توسط ${officerSession.rankTitle} ${officerSession.fullName} برای انجام تحقیقات به افسر تحقیق کلانتری ارجاع گردید.`,
+        };
+        const noteRec: OfficerNoteRecord[] = cleanNote
+          ? [
+              {
+                id: `note-inv-${Date.now()}`,
+                author: `${officerSession.rankTitle} ${officerSession.fullName}`,
+                unit: officerSession.assignedUnit,
+                date: todayPersian,
+                time: nowTime,
+                text: `ارجاع به افسر تحقیق: ${cleanNote}`,
+                kind: 'note',
+              },
+              ...(item.officerNotes || []),
+            ]
+          : item.officerNotes || [];
+
+        return {
+          ...item,
+          preliminaryStatus: 'approved',
+          assignedDepartmentId: 'investigation',
+          assignedDepartmentLabel: 'واحد تحقیقات کلانتری',
+          assignedOfficerRole: 'investigation_officer',
+          assignedInvestigatorName: 'سروان ابوالفضل قاسمی (افسر تحقیق کلانتری)',
+          referredByName: `${officerSession.rankTitle} ${officerSession.fullName}`,
+          referredAt: `${todayPersian} · ${nowTime}`,
+          referralNote: cleanNote || item.referralNote,
+          returnedToReferral: false,
+          viewedByRoles: nextViewed,
+          currentUnit: `واحد تحقیقات کلانتری (${item.station})`,
+          stageLabel: 'ارجاع به افسر تحقیق کلانتری جهت بررسی و تکمیل تحقیقات',
+          timeline: [...(item.timeline || []), ev],
+          officerNotes: noteRec,
+        };
+      })
+    );
+
+    if (targetCase) {
+      pushNotification({
+        caseId: targetCase.id,
+        trackingCode: targetCase.trackingCode,
+        caseTitle: targetCase.title,
+        title: 'ارجاع پرونده به افسر تحقیق کلانتری',
+        message: `پرونده ${targetCase.trackingCode} توسط افسر ارجاع جهت تحقیقات تکمیلی در کارتابل افسر تحقیق قرار گرفت.`,
+        kind: 'transferred',
+      });
+    }
+  };
+
+  // === جدید: ثبت سیستمی شکایت ۱۱۰ با تولید کد خبر، پیامک به شاکی و ارسال مستقیم به افسر ارجاع ===
+  const handleCreate110Report = (payload: {
+    citizenName: string;
+    nationalId: string;
+    mobile: string;
+    title: string;
+    location: string;
+    description: string;
+  }): SepehrTrackedCase => {
+    const nowTime = getNowPersianTime();
+    const todayPersian = getSystemDatePersian();
+    const seq = Math.floor(100000 + Math.random() * 899999);
+    const trackSeq = Math.floor(440000 + Math.random() * 50000);
+    const newsCode = `۱۱٠-${toPersianDigits(seq)}`;
+    const caseTitleText = payload.title.trim() || 'گزارش فوریتی ۱۱٠';
+    const trackingCode = generateCaseDossierCode({
+      caseTypeCode: 'CR-19',
+      title: caseTitleText,
+      createdAt: todayPersian,
+      numericSeq: trackSeq,
+    });
+    const smsTimestamp = `${todayPersian} · ${nowTime}`;
+
+    const created: SepehrTrackedCase = {
+      id: `app-110-${Date.now()}`,
+      trackingCode,
+      caseTypeCode: 'CR-19',
+      title: payload.title.trim() || 'گزارش فوریتی ۱۱٠',
+      station: officerSession.stationName || 'کلانتری ۱۲۶ تهرانپارس',
+      currentUnit: 'واحد ۱۱٠ کلانتری ← ارجاع مستقیم به افسر ارجاع',
+      targetReferralUnit: 'افسر ارجاع و افسر تحقیق کلانتری (پیگیری پزشکی قانونی و دادسرا)',
+      assignedOfficerRole: 'referral_officer',
+      caseClass: 'class_7',
+      is110Report: true,
+      case110NewsCode: newsCode,
+      sms110SentAt: smsTimestamp,
+      forensicStage: 'code_sms_sent',
+      status: 'active',
+      preliminaryStatus: 'pending_station',
+      stageLabel: `ثبت سیستمی ۱۱٠ (کد خبر: ${newsCode}) · پیامک ارسال و به افسر ارجاع فرستاده شد`,
+      createdAt: todayPersian,
+      createdAtTimestamp: Date.now(),
+      source: 'app',
+      note: payload.description.trim(),
+      submitter: {
+        fullName: payload.citizenName.trim() || 'شاکی ۱۱۰',
+        mobile: payload.mobile.trim() || '۰۹۱۲۰۰۰۰۰۰۰',
+      },
+      beneficiary: {
+        isSelf: true,
+        fullName: payload.citizenName.trim() || 'شاکی ۱۱۰',
+        nationalId: payload.nationalId.trim() || '0081234567',
+        birthDate: '۱۳۷۴/۰۵/۱۲',
+        verified: true,
+      },
+      filledDetails: [
+        {
+          section: 'اطلاعات گزارش فوریتی ۱۱٠',
+          items: [
+            { label: 'کد خبر ۱۱٠ (ارسالی با پیامک)', value: newsCode },
+            { label: 'محل وقوع گزارش‌شده', value: payload.location.trim() || 'محدوده استحفاظی کلانتری' },
+            { label: 'ثبت‌کننده سیستمی', value: `${officerSession.rankTitle} ${officerSession.fullName}` },
+          ],
+        },
+      ],
+      timeline: [
+        {
+          id: `ev-110-reg-${Date.now()}`,
+          date: todayPersian,
+          time: nowTime,
+          title: `ثبت سیستمی شکایت ۱۱٠ و صدور کد خبر (${newsCode})`,
+          unit: officerSession.assignedUnit,
+          actionStatus: 'preliminary',
+          description: `کد خبر ${newsCode} جهت مراجعه شهروند به پزشکی قانونی پیامک شد و گزارش مستقیماً به کارتابل افسر ارجاع ارسال گردید.`,
+        },
+      ],
+    };
+
+    setCases((prev) => [created, ...prev]);
+    pushNotification({
+      caseId: created.id,
+      trackingCode: created.trackingCode,
+      caseTitle: created.title,
+      title: `پیامک کد خبر ۱۱٠ (${newsCode}) برای مراجعه به پزشکی قانونی`,
+      message: `گزارش ۱۱٠ شما با کد خبر ${newsCode} ثبت و برای افسر ارجاع ارسال شد. با این کد خبر می‌توانید به پزشکی قانونی مراجعه و گواهی را در کارتابل بارگذاری کنید.`,
+      kind: 'preliminary',
+    });
+
+    return created;
+  };
+
+  // === جدید: بارگذاری گواهی پزشکی قانونی توسط شهروند بر اساس کد خبر ۱۱۰ ===
+  const handleUploadForensicCertificate = (caseId: string, fileName: string) => {
+    const cleanFile = fileName.trim() || 'گواهی-پزشکی-قانونی.pdf';
+    const nowTime = getNowPersianTime();
+    const todayPersian = getSystemDatePersian();
+    let targetCase: SepehrTrackedCase | undefined;
+
+    setCases((prev) =>
+      prev.map((item) => {
+        if (item.id !== caseId) return item;
+        targetCase = item;
+        const nextViewed = (item.viewedByRoles || []).filter(
+          (r) => !['investigation_officer', 'deputy_judicial', 'station_chief'].includes(r)
+        );
+        const ev: CaseTimelineEvent = {
+          id: `ev-for-up-${Date.now()}`,
+          date: todayPersian,
+          time: nowTime,
+          title: 'بارگذاری گواهی پزشکی قانونی توسط شهروند',
+          unit: 'کلانتری مجازی (سپهر)',
+          actionStatus: 'accepted',
+          description: `گواهی پزشکی قانونی (${cleanFile}) با استناد به کد خبر ${item.case110NewsCode || item.trackingCode} ثبت شد و آماده ارسال به دادسرا است.`,
+        };
+        return {
+          ...item,
+          forensicStage: 'citizen_uploaded_cert',
+          forensicCertFileName: cleanFile,
+          forensicUploadedAt: `${todayPersian} · ${nowTime}`,
+          viewedByRoles: nextViewed,
+          stageLabel: 'گواهی پزشکی قانونی ارائه شد · آماده ارسال پرونده به دادسرا',
+          timeline: [...(item.timeline || []), ev],
+        };
+      })
+    );
+
+    if (targetCase) {
+      pushNotification({
+        caseId: targetCase.id,
+        trackingCode: targetCase.trackingCode,
+        caseTitle: targetCase.title,
+        title: 'ثبت گواهی پزشکی قانونی در پرونده ۱۱٠',
+        message: `گواهی پزشکی قانونی برای پرونده ${targetCase.trackingCode} دریافت شد و برای افسر تحقیق و معاون قضایی جهت ارسال به دادسرا ارسال گردید.`,
+        kind: 'approved',
+      });
+    }
+  };
+
+  // === جدید: ارسال پرونده ۱۱٠ و گواهی پزشکی قانونی به دادسرا ===
+  const handleSendToProsecutor = (caseId: string, note?: string) => {
+    const nowTime = getNowPersianTime();
+    const todayPersian = getSystemDatePersian();
+    const cleanNote = note?.trim();
+    let targetCase: SepehrTrackedCase | undefined;
+
+    setCases((prev) =>
+      prev.map((item) => {
+        if (item.id !== caseId) return item;
+        targetCase = item;
+        const ev: CaseTimelineEvent = {
+          id: `ev-pros-${Date.now()}`,
+          date: todayPersian,
+          time: nowTime,
+          title: 'ارسال پرونده و گواهی پزشکی قانونی به دادسرا',
+          unit: officerSession.assignedUnit,
+          actionStatus: 'judicial_referral',
+          description: cleanNote
+            ? `پرونده به همراه گواهی پزشکی قانونی (${item.forensicCertFileName || 'پیوست‌شده'}) به دادسرا ارسال شد (${cleanNote}).`
+            : `پرونده ۱۱٠ به همراه گواهی پزشکی قانونی به دادسرای عمومی و انقلاب ارسال گردید.`,
+        };
+        const noteRec: OfficerNoteRecord = {
+          id: `note-pros-${Date.now()}`,
+          author: `${officerSession.rankTitle} ${officerSession.fullName}`,
+          unit: officerSession.assignedUnit,
+          date: todayPersian,
+          time: nowTime,
+          text: `ارسال پرونده به دادسرا${cleanNote ? `: ${cleanNote}` : ''}`,
+          kind: 'judicial_order',
+        };
+        return {
+          ...item,
+          preliminaryStatus: 'approved',
+          forensicStage: 'sent_to_prosecutor',
+          prosecutorSentAt: `${todayPersian} · ${nowTime}`,
+          currentUnit: 'دادسرای عمومی و انقلاب (ارسال‌شده از کلانتری)',
+          stageLabel: 'پرونده به همراه گواهی پزشکی قانونی به دادسرا ارسال شد',
+          timeline: [...(item.timeline || []), ev],
+          officerNotes: [noteRec, ...(item.officerNotes || [])],
+        };
+      })
+    );
+
+    if (targetCase) {
+      pushNotification({
+        caseId: targetCase.id,
+        trackingCode: targetCase.trackingCode,
+        caseTitle: targetCase.title,
+        title: 'ارسال پرونده به دادسرا انجام شد',
+        message: `پرونده ${targetCase.trackingCode} پس از تکمیل گواهی پزشکی قانونی، توسط کلانتری به دادسرا ارسال گردید.`,
+        kind: 'transferred',
+      });
+    }
+  };
+
+  // === جدید: مرجوع مکرر پرونده به دلیل موضوع اشتباه (مثلاً ثبت سرقت خودرو به جای سرقت داخل خودرو) ===
+  const handleRemandSubjectMismatch = (
+    caseId: string,
+    suggestedCaseCode: string,
+    suggestedCaseTitle: string,
+    reason: string
+  ) => {
+    const cleanReason =
+      reason.trim() ||
+      `موضوع انتخاب‌شده با شرح واقعه مطابقت ندارد؛ لطفاً به موضوع «${suggestedCaseTitle}» تغییر دهید.`;
+    const nowTime = getNowPersianTime();
+    const todayPersian = getSystemDatePersian();
+    let targetCase: SepehrTrackedCase | undefined;
+
+    setCases((prev) =>
+      prev.map((item) => {
+        if (item.id !== caseId) return item;
+        targetCase = item;
+        const ev: CaseTimelineEvent = {
+          id: `ev-subj-remand-${Date.now()}`,
+          date: todayPersian,
+          time: nowTime,
+          title: `مرجوع بابت موضوع اشتباه (پیشنهاد اصلاح به ${suggestedCaseTitle})`,
+          unit: officerSession.assignedUnit,
+          actionStatus: 'returned_question',
+          description: `${officerSession.rankTitle} ${officerSession.fullName} پرونده را به دلیل انتخاب موضوع نادرست مرجوع کرد: ${cleanReason}`,
+          questionFromStation: cleanReason,
+        };
+        const noteRec: OfficerNoteRecord = {
+          id: `note-subj-${Date.now()}`,
+          author: `${officerSession.rankTitle} ${officerSession.fullName}`,
+          unit: officerSession.assignedUnit,
+          date: todayPersian,
+          time: nowTime,
+          text: `مرجوع بابت موضوع اشتباه (پیشنهاد: ${suggestedCaseTitle} [${suggestedCaseCode}]): ${cleanReason}`,
+          kind: 'note',
+        };
+        return {
+          ...item,
+          preliminaryStatus: 'returned_to_citizen',
+          returnedQuestion: cleanReason,
+          subjectMismatchReturn: {
+            reason: cleanReason,
+            suggestedCaseCode,
+            suggestedCaseTitle,
+            returnedBy: `${officerSession.rankTitle} ${officerSession.fullName}`,
+            returnedAt: `${todayPersian} · ${nowTime}`,
+          },
+          currentUnit: `${item.station} (مرجوع به شهروند بابت اصلاح موضوع)`,
+          stageLabel: `مرجوع بابت موضوع اشتباه · پیشنهاد اصلاح به «${suggestedCaseTitle}»`,
+          timeline: [...(item.timeline || []), ev],
+          officerNotes: [noteRec, ...(item.officerNotes || [])],
+        };
+      })
+    );
+
+    if (targetCase) {
+      pushNotification({
+        caseId: targetCase.id,
+        trackingCode: targetCase.trackingCode,
+        caseTitle: targetCase.title,
+        title: 'مرجوع پرونده به علت انتخاب موضوع اشتباه',
+        message: `${officerSession.assignedUnit}: لطفاً موضوع پرونده را به «${suggestedCaseTitle}» تغییر دهید. توضیح: ${cleanReason}`,
+        kind: 'question',
+      });
+    }
+  };
+
+  // === جدید: تعیین تکلیف مرجوعه موضوع اشتباه توسط شهروند (پذیرش موضوع پیشنهادی یا ارسال پاسخ) ===
+  const handleResolveSubjectMismatch = (
+    caseId: string,
+    acceptSuggested: boolean,
+    citizenReply?: string
+  ) => {
+    const nowTime = getNowPersianTime();
+    const todayPersian = getSystemDatePersian();
+    let targetCase: SepehrTrackedCase | undefined;
+    let updatedTrackingCode = '';
+
+    setCases((prev) =>
+      prev.map((item) => {
+        if (item.id !== caseId) return item;
+        targetCase = item;
+        const mismatch = item.subjectMismatchReturn;
+        const nextCode =
+          acceptSuggested && mismatch?.suggestedCaseCode
+            ? mismatch.suggestedCaseCode
+            : item.caseTypeCode;
+        const nextTitle =
+          acceptSuggested && mismatch?.suggestedCaseTitle
+            ? mismatch.suggestedCaseTitle
+            : item.title;
+        const nextTrackingCode =
+          acceptSuggested && mismatch?.suggestedCaseCode
+            ? remapDossierCodeForSubject({
+                currentTrackingCode: item.trackingCode,
+                newCaseTypeCode: nextCode,
+                newTitle: nextTitle,
+                createdAt: item.createdAt,
+              })
+            : item.trackingCode;
+        updatedTrackingCode = nextTrackingCode;
+
+        const cleanReply =
+          citizenReply?.trim() ||
+          (acceptSuggested && mismatch?.suggestedCaseTitle
+            ? `موضوع پرونده توسط شهروند به «${mismatch.suggestedCaseTitle}» تغییر یافت و شماره کلاسه به ${nextTrackingCode} اصلاح و ارسال شد.`
+            : 'توضیح تکمیلی شهروند جهت بررسی مجدد ارسال گردید.');
+
+        const ev: CaseTimelineEvent = {
+          id: `ev-subj-res-${Date.now()}`,
+          date: todayPersian,
+          time: nowTime,
+          title: acceptSuggested
+            ? `اصلاح موضوع پرونده به «${nextTitle}» (کلاسه جدید: ${nextTrackingCode})`
+            : 'ارسال پاسخ شهروند درباره موضوع پرونده',
+          unit: 'کلانتری مجازی (سپهر)',
+          actionStatus: 'citizen_replied',
+          description: cleanReply,
+          citizenReply: cleanReply,
+        };
+
+        // Mark unread again for station routing / assigned officer
+        const nextViewed = (item.viewedByRoles || []).filter(
+          (r) =>
+            r !== 'station_chief' &&
+            r !== 'referral_officer' &&
+            r !== item.assignedOfficerRole
+        );
+
+        return {
+          ...item,
+          trackingCode: nextTrackingCode,
+          caseTypeCode: nextCode,
+          title: nextTitle,
+          preliminaryStatus: item.assignedDepartmentId ? 'approved' : 'pending_station',
+          returnedQuestion: undefined,
+          subjectMismatchReturn: undefined,
+          viewedByRoles: nextViewed,
+          currentUnit: `${item.station} (اصلاح و ارسال مجدد توسط شهروند)`,
+          stageLabel: `موضوع اصلاح و مجدداً به کلانتری ارسال شد (${nextTitle})`,
+          timeline: [...(item.timeline || []), ev],
+        };
+      })
+    );
+
+    if (targetCase) {
+      const finalTrackingCode = updatedTrackingCode || targetCase.trackingCode;
+      pushNotification({
+        caseId: targetCase.id,
+        trackingCode: finalTrackingCode,
+        caseTitle:
+          acceptSuggested && targetCase.subjectMismatchReturn?.suggestedCaseTitle
+            ? targetCase.subjectMismatchReturn.suggestedCaseTitle
+            : targetCase.title,
+        title: 'اصلاح موضوع و ارسال مجدد پرونده انجام شد',
+        message: `پرونده با شماره کلاسه ${finalTrackingCode} جهت بررسی مجدد به کلانتری ارسال شد.`,
+        kind: 'approved',
+      });
+    }
+  };
+
+  // === جدید: افزودن خبر جدید کلانتری و ارجاع خبر مهم به معاون قضایی ===
+  const handleAddStationNews = (payload: {
+    kind: 'normal' | 'important';
+    title: string;
+    summary: string;
+    location?: string;
+  }) => {
+    const nowTime = getNowPersianTime();
+    const todayPersian = getSystemDatePersian();
+    const item: StationNewsItem = {
+      id: `news-${Date.now()}`,
+      kind: payload.kind,
+      title: payload.title.trim(),
+      summary: payload.summary.trim(),
+      location: payload.location?.trim() || undefined,
+      reportedBy: `${officerSession.rankTitle} ${officerSession.fullName}`,
+      createdAt: `${todayPersian} · ${nowTime}`,
+      status: 'new_chief',
+    };
+    setStationNews((prev) => [item, ...prev]);
+  };
+
+  const handleReferNewsToJudicial = (newsId: string, judicialNote?: string) => {
+    const nowTime = getNowPersianTime();
+    const todayPersian = getSystemDatePersian();
+    setStationNews((prev) =>
+      prev.map((n) =>
+        n.id === newsId
+          ? {
+              ...n,
+              status: 'referred_judicial',
+              referredToJudicialAt: `${todayPersian} · ${nowTime}`,
+              referredBy: `${officerSession.rankTitle} ${officerSession.fullName}`,
+              judicialNote: judicialNote?.trim() || 'جهت بررسی فوری قضایی و هماهنگی دادسرا ارجاع شد.',
+            }
+          : n
+      )
+    );
+  };
+
+  // === جدید: باز کردن سریع فرم ترخیص خودرو / موتورسیکلت (SV-05) از کارتابل شهروند ===
+  const handleOpenVehicleRelease = () => {
+    const sv05 = getCaseByCode('SV-05');
+    if (sv05) {
+      setWizardCase(sv05);
+      setWizardForOther(false);
+      setWizardResumeDraft(false);
+      setWizardStepForAssistant(1);
+      setScreen('wizard');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  };
+
   const liveSelectedOfficerCase = useMemo(() => {
     if (!officerSelectedCase) return null;
     return cases.find((c) => c.id === officerSelectedCase.id) || officerSelectedCase;
@@ -1867,6 +2496,9 @@ export default function App() {
           onSubmitCaseSurvey={handleSubmitCaseSurvey}
           onSubmitCertificateSurvey={handleSubmitCertificateSurvey}
           onRequestTheftInsuranceCertificate={handleRequestTheftInsuranceCertificate}
+          onOpenVehicleRelease={handleOpenVehicleRelease}
+          onUploadForensicCertificate={handleUploadForensicCertificate}
+          onResolveSubjectMismatch={handleResolveSubjectMismatch}
         />
       )}
 
@@ -1913,7 +2545,17 @@ export default function App() {
           }}
           onBackToHome={() => setScreen('home')}
           cases={cases}
+          adminSettings={adminSettings}
+          onUpdateAdminSettings={setAdminSettings}
+          stationNews={stationNews}
+          onAddStationNews={handleAddStationNews}
+          onReferNewsToJudicial={handleReferNewsToJudicial}
           onReferToDepartment={handleReferToDepartment}
+          onSetCaseClassification={handleSetCaseClassification}
+          onAssignToInvestigator={handleAssignToInvestigator}
+          onCreate110Report={handleCreate110Report}
+          onSendToProsecutor={handleSendToProsecutor}
+          onRemandSubjectMismatch={handleRemandSubjectMismatch}
           onMarkCaseViewed={handleMarkCaseViewed}
           onReturnToReferral={handleReturnFromDepartmentToReferral}
           onReturnQuestion={handleOfficerReturnQuestion}

@@ -421,8 +421,8 @@ export const CitizenStatementSheet: React.FC<CitizenStatementSheetProps> = ({
                   <div className="col-span-4 border border-slate-700 bg-slate-50/70">
                     <div className="divide-y divide-slate-300 text-[9.5px] text-slate-800">
                       <div className="flex items-center justify-between px-2 py-1">
-                        <span className="font-semibold text-slate-600">شماره پرونده:</span>
-                        <strong className="tabular-nums font-extrabold text-[#1E3A8A]">
+                        <span className="font-semibold text-slate-600">کلاسه پرونده:</span>
+                        <strong dir="ltr" className="tabular-nums font-extrabold text-[#1E3A8A]">
                           {trackedCase.trackingCode}
                         </strong>
                       </div>

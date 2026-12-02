@@ -31,6 +31,7 @@ import {
   LayoutGrid,
   AppWindow,
   Camera,
+  Video,
   Trash2,
   Lock,
 } from 'lucide-react';
@@ -42,6 +43,10 @@ import {
   SEPEHR_CASES,
   getCaseByCode,
 } from '../data/sepehrCatalog';
+import {
+  generateCaseDossierCode,
+  getCaseDossierPrefixInfo,
+} from '../utils/caseDossierCode';
 import { getStationById, TEHRAN_STATIONS, TehranStation } from '../data/stations';
 import {
   BlockId,
@@ -170,9 +175,13 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
   const [selfFacePhoto, setSelfFacePhoto] = useState<{
     dataUrl: string;
     name: string;
+    videoDataUrl?: string;
+    readPrompt?: string;
   }>(() => ({
     dataUrl: initialDraft?.selfFacePhotoDataUrl || '',
     name: initialDraft?.selfFacePhotoName || '',
+    videoDataUrl: initialDraft?.selfFaceVideoDataUrl || '',
+    readPrompt: initialDraft?.selfFaceVideoReadPrompt || '',
   }));
   const [selfFaceError, setSelfFaceError] = useState('');
   const [otherPerson, setOtherPerson] = useState<{
@@ -182,6 +191,8 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
     contactPhone: string;
     facePhotoDataUrl?: string;
     facePhotoName?: string;
+    faceVideoDataUrl?: string;
+    faceVideoReadPrompt?: string;
   }>(() =>
     isMatchingForOtherDraft && initialDraft?.otherPerson
       ? {
@@ -191,6 +202,8 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
           contactPhone: initialDraft.otherPerson.contactPhone || '',
           facePhotoDataUrl: initialDraft.otherPerson.facePhotoDataUrl || '',
           facePhotoName: initialDraft.otherPerson.facePhotoName || '',
+          faceVideoDataUrl: initialDraft.otherPerson.faceVideoDataUrl || '',
+          faceVideoReadPrompt: initialDraft.otherPerson.faceVideoReadPrompt || '',
         }
       : {
           fullName: '',
@@ -199,6 +212,8 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
           contactPhone: '',
           facePhotoDataUrl: '',
           facePhotoName: '',
+          faceVideoDataUrl: '',
+          faceVideoReadPrompt: '',
         }
   );
   const [otherVerified, setOtherVerified] = useState<boolean>(
@@ -572,6 +587,8 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
       forOther,
       selfFacePhotoDataUrl: selfFacePhoto.dataUrl,
       selfFacePhotoName: selfFacePhoto.name,
+      selfFaceVideoDataUrl: selfFacePhoto.videoDataUrl,
+      selfFaceVideoReadPrompt: selfFacePhoto.readPrompt,
       otherPerson,
       otherVerified,
       step,
@@ -657,7 +674,7 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
     setActiveCase(initialCase);
     setRelatedCases([]);
     setForOther(initialForOther);
-    setSelfFacePhoto({ dataUrl: '', name: '' });
+    setSelfFacePhoto({ dataUrl: '', name: '', videoDataUrl: '', readPrompt: '' });
     setSelfFaceError('');
     setOtherPerson({
       fullName: '',
@@ -666,6 +683,8 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
       contactPhone: '',
       facePhotoDataUrl: '',
       facePhotoName: '',
+      faceVideoDataUrl: '',
+      faceVideoReadPrompt: '',
     });
     setOtherVerified(false);
     setOtherVerifyError('');
@@ -712,23 +731,35 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
       .catch(() => {});
   }, [submittedRecord]);
 
-  const handleFaceCaptured = (dataUrl: string, fileName: string) => {
+  const handleFaceCaptured = (
+    dataUrl: string,
+    fileName: string,
+    videoDataUrl?: string,
+    readPrompt?: string
+  ) => {
     if (forOther) {
       setOtherPerson((prev) => ({
         ...prev,
         facePhotoDataUrl: dataUrl,
         facePhotoName: fileName,
+        faceVideoDataUrl: videoDataUrl || '',
+        faceVideoReadPrompt: readPrompt || '',
       }));
       setOtherVerified(false);
       setOtherVerifyError('');
     } else {
-      setSelfFacePhoto({ dataUrl, name: fileName });
+      setSelfFacePhoto({
+        dataUrl,
+        name: fileName,
+        videoDataUrl: videoDataUrl || '',
+        readPrompt: readPrompt || '',
+      });
       setSelfFaceError('');
     }
   };
 
   const handleRemoveSelfFacePhoto = () => {
-    setSelfFacePhoto({ dataUrl: '', name: '' });
+    setSelfFacePhoto({ dataUrl: '', name: '', videoDataUrl: '', readPrompt: '' });
     setSelfFaceError('');
   };
 
@@ -737,6 +768,8 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
       ...prev,
       facePhotoDataUrl: '',
       facePhotoName: '',
+      faceVideoDataUrl: '',
+      faceVideoReadPrompt: '',
     }));
     setOtherVerified(false);
     setOtherVerifyError('');
@@ -1001,10 +1034,12 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
           ? `${selectedRole.label} (مدرک پیوست‌شده: ${repDocName})`
           : selectedRole.label,
       });
-    } else if (selfFacePhoto.dataUrl) {
+    } else if (selfFacePhoto.dataUrl || selfFacePhoto.videoDataUrl) {
       extraItems.push({
-        label: 'احراز هویت تصویری متقاضی',
-        value: `تصویر زنده چهره با دوربین ثبت شد (${selfFacePhoto.name || 'تصویر چهره'})`,
+        label: 'احراز هویت ویدئویی و قرائت متن متقاضی',
+        value: `فیلم کوتاه احراز هویت و قرائت متن ثبت شد (${selfFacePhoto.name || 'ویدئو احراز هویت'})${
+          selfFacePhoto.readPrompt ? ` — متن قرائت‌شده: «${selfFacePhoto.readPrompt}»` : ''
+        }`,
       });
     }
     if (citizenAddress.trim()) {
@@ -1104,11 +1139,11 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
               ]
             : []),
           {
-            label: 'تصویر چهره و تطبیق هویت',
-            value: otherPerson.facePhotoDataUrl
+            label: 'فیلم کوتاه احراز هویت و تطبیق چهره',
+            value: otherPerson.facePhotoDataUrl || otherPerson.faceVideoDataUrl
               ? otherVerified
-                ? `عکس چهره ثبت و هویت با ثبت احوال تایید شد (${otherPerson.facePhotoName || 'تصویر چهره'})`
-                : `عکس چهره ثبت شد (${otherPerson.facePhotoName || 'تصویر چهره'})`
+                ? `فیلم کوتاه احراز هویت و قرائت متن ثبت و هویت با ثبت احوال تایید شد (${otherPerson.facePhotoName || 'ویدئو احراز'})`
+                : `فیلم کوتاه احراز هویت ثبت شد (${otherPerson.facePhotoName || 'ویدئو احراز'})`
               : 'ثبت نشده',
           },
         ],
@@ -1122,8 +1157,14 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
   // ارسال نهایی پرونده جدید به سرور مرکزی کلانتری مجازی (سپهر) و دریافت کد رهگیری رسمی:
   // POST /api/v1/sepehr/cases (مرجع: src/services/apiIntegrations.ts)
   const handleSubmit = () => {
+    const createdAtDate = getSystemDatePersian();
     const randomSeq = Math.floor(100000 + Math.random() * 899999);
-    const codeStr = `SPR-۱۴۰۵-${toPersianDigits(randomSeq)}`;
+    const codeStr = generateCaseDossierCode({
+      caseTypeCode: activeCase.code,
+      title: activeCase.shortTitle,
+      createdAt: createdAtDate,
+      numericSeq: randomSeq,
+    });
     const certRecords = buildCertificateRecords(
       certificateSpecs,
       certFormValues,
@@ -1142,6 +1183,9 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
           verified: otherVerified,
           facePhotoDataUrl: otherPerson.facePhotoDataUrl || undefined,
           facePhotoName: otherPerson.facePhotoName || undefined,
+          faceVideoDataUrl: otherPerson.faceVideoDataUrl || undefined,
+          faceVideoName: otherPerson.facePhotoName || undefined,
+          faceVideoReadPrompt: otherPerson.faceVideoReadPrompt || undefined,
         }
       : {
           isSelf: true,
@@ -1152,6 +1196,9 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
           verified: true,
           facePhotoDataUrl: selfFacePhoto.dataUrl || undefined,
           facePhotoName: selfFacePhoto.name || undefined,
+          faceVideoDataUrl: selfFacePhoto.videoDataUrl || undefined,
+          faceVideoName: selfFacePhoto.name || undefined,
+          faceVideoReadPrompt: selfFacePhoto.readPrompt || undefined,
         };
 
     const newRecord: SepehrTrackedCase = {
@@ -1170,7 +1217,7 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
         certRecords.length > 0
           ? `ثبت اولیه در کلانتری مجازی (سپهر) (${toPersianDigits(certRecords.length)} گواهی درخواستی) · در انتظار تایید کلانتری`
           : 'ثبت اولیه در کلانتری مجازی (سپهر) · در انتظار تایید اولیه کلانتری',
-      createdAt: getSystemDatePersian(),
+      createdAt: createdAtDate,
       createdAtTimestamp: Date.now(),
       source: 'app',
       note: storyText.trim() || activeCase.plainSummary,
@@ -1646,14 +1693,24 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
           </div>
 
           {submittedRecord.beneficiary && !submittedRecord.beneficiary.isSelf ? (
-            <div className="mt-3 flex items-center gap-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-right text-xs text-amber-900">
-              {submittedRecord.beneficiary.facePhotoDataUrl && (
-                <img
-                  src={submittedRecord.beneficiary.facePhotoDataUrl}
-                  alt={`تصویر چهره ${submittedRecord.beneficiary.fullName}`}
-                  referrerPolicy="no-referrer"
-                  className="h-14 w-14 shrink-0 rounded-xl border border-amber-300 bg-white object-cover"
+            <div className="mt-3 flex flex-col gap-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-right text-xs text-amber-900 sm:flex-row sm:items-center">
+              {submittedRecord.beneficiary.faceVideoDataUrl ? (
+                <video
+                  src={submittedRecord.beneficiary.faceVideoDataUrl}
+                  poster={submittedRecord.beneficiary.facePhotoDataUrl}
+                  controls
+                  playsInline
+                  className="h-20 w-28 shrink-0 rounded-xl border border-amber-300 bg-black object-cover"
                 />
+              ) : (
+                submittedRecord.beneficiary.facePhotoDataUrl && (
+                  <img
+                    src={submittedRecord.beneficiary.facePhotoDataUrl}
+                    alt={`تصویر چهره ${submittedRecord.beneficiary.fullName}`}
+                    referrerPolicy="no-referrer"
+                    className="h-14 w-14 shrink-0 rounded-xl border border-amber-300 bg-white object-cover"
+                  />
+                )
               )}
               <div className="min-w-0 leading-relaxed">
                 این پرونده برای{' '}
@@ -1664,33 +1721,67 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
                   </span>
                   )
                 </strong>{' '}
-                به‌همراه تصویر چهره احرازشده ثبت شد و در بخش پرونده‌های ایشان نیز ذخیره گردید.
+                به‌همراه فیلم کوتاه احراز هویت و قرائت متن ثبت شد و در بخش پرونده‌های ایشان نیز ذخیره گردید.
               </div>
             </div>
           ) : (
-            submittedRecord.beneficiary?.facePhotoDataUrl && (
-              <div className="mt-3 flex items-center gap-3 rounded-xl border border-emerald-200 bg-emerald-50/70 p-3 text-right text-xs text-emerald-950">
-                <img
-                  src={submittedRecord.beneficiary.facePhotoDataUrl}
-                  alt={`تصویر چهره ${submittedRecord.beneficiary.fullName}`}
-                  referrerPolicy="no-referrer"
-                  className="h-12 w-12 shrink-0 rounded-xl border border-emerald-300 bg-white object-cover"
-                />
-                <div className="min-w-0 leading-relaxed">
-                  تصویر زنده چهره متقاضی با موفقیت احراز و به پرونده پیوست شد.
+            (submittedRecord.beneficiary?.faceVideoDataUrl ||
+              submittedRecord.beneficiary?.facePhotoDataUrl) && (
+              <div className="mt-3 flex flex-col gap-3 rounded-xl border border-emerald-200 bg-emerald-50/70 p-3 text-right text-xs text-emerald-950 sm:flex-row sm:items-center">
+                {submittedRecord.beneficiary.faceVideoDataUrl ? (
+                  <video
+                    src={submittedRecord.beneficiary.faceVideoDataUrl}
+                    poster={submittedRecord.beneficiary.facePhotoDataUrl}
+                    controls
+                    playsInline
+                    className="h-20 w-28 shrink-0 rounded-xl border border-emerald-300 bg-black object-cover"
+                  />
+                ) : (
+                  submittedRecord.beneficiary.facePhotoDataUrl && (
+                    <img
+                      src={submittedRecord.beneficiary.facePhotoDataUrl}
+                      alt={`تصویر چهره ${submittedRecord.beneficiary.fullName}`}
+                      referrerPolicy="no-referrer"
+                      className="h-12 w-12 shrink-0 rounded-xl border border-emerald-300 bg-white object-cover"
+                    />
+                  )
+                )}
+                <div className="min-w-0 space-y-1 leading-relaxed">
+                  <div className="font-bold">
+                    فیلم کوتاه احراز هویت و قرائت متن با موفقیت ثبت و به پرونده پیوست شد.
+                  </div>
+                  {submittedRecord.beneficiary.faceVideoReadPrompt && (
+                    <div className="text-[11px] text-emerald-800">
+                      متن قرائت‌شده: «{submittedRecord.beneficiary.faceVideoReadPrompt}»
+                    </div>
+                  )}
                 </div>
               </div>
             )
           )}
 
-          {/* Tracking Code + Scannable QR Code */}
+          {/* Tracking / Case Dossier Code + Scannable QR Code */}
           <div className="mt-4 flex flex-col items-center justify-between gap-4 rounded-2xl border border-blue-100 bg-blue-50/80 p-4 sm:flex-row sm:text-right">
             <div>
-              <div className="text-[11px] font-medium text-blue-700">کد رهگیری پرونده:</div>
-              <div className="tabular-nums mt-1 text-xl font-extrabold tracking-wider text-blue-900">
+              <div className="text-[11px] font-medium text-blue-700">
+                شماره کلاسه و کد پیگیری پرونده:
+              </div>
+              <div
+                dir="ltr"
+                className="tabular-nums mt-1 inline-block text-xl font-extrabold tracking-wider text-blue-900"
+              >
                 {submittedRecord.trackingCode}
               </div>
-              <p className="mt-1 text-[11px] text-blue-800">
+              <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[10.5px] text-blue-800">
+                <span className="rounded-md bg-white/90 px-2 py-0.5 font-bold text-blue-900">
+                  شناسه موضوع:{' '}
+                  <span dir="ltr" className="font-mono font-extrabold">
+                    {getCaseDossierPrefixInfo(submittedRecord.caseTypeCode, submittedRecord.title).fullPrefix}
+                  </span>{' '}
+                  ({getCaseDossierPrefixInfo(submittedRecord.caseTypeCode, submittedRecord.title).enName})
+                </span>
+              </div>
+              <p className="mt-1.5 text-[11px] text-blue-800">
                 نامه رسمی با سربرگ فراجا (از {selectedZone.station} به {submittedRecord.targetReferralUnit || 'مرجع تخصصی'}) آماده چاپ و دانلود است.
               </p>
             </div>
@@ -2232,29 +2323,44 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2 text-xs font-extrabold text-slate-900">
-                    <Camera className="h-4 w-4 shrink-0 text-blue-700" />
-                    <span>ثبت تصویر زنده چهره متقاضی با دوربین</span>
+                    <Video className="h-4 w-4 shrink-0 text-blue-700" />
+                    <span>ضبط فیلم کوتاه احراز هویت متقاضی با قرائت متن</span>
                   </div>
                   <span className="text-[11px] font-bold text-rose-600">اجباری</span>
                 </div>
 
-                {selfFacePhoto.dataUrl ? (
+                {selfFacePhoto.dataUrl || selfFacePhoto.videoDataUrl ? (
                   <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                     <div className="flex min-w-0 items-center gap-3">
-                      <img
-                        src={selfFacePhoto.dataUrl}
-                        alt="تصویر چهره متقاضی ثبت‌شده با دوربین"
-                        referrerPolicy="no-referrer"
-                        className="h-20 w-20 shrink-0 rounded-xl border border-emerald-300 bg-white object-cover shadow-xs"
-                      />
+                      {selfFacePhoto.videoDataUrl ? (
+                        <video
+                          src={selfFacePhoto.videoDataUrl}
+                          poster={selfFacePhoto.dataUrl}
+                          controls
+                          playsInline
+                          className="h-20 w-28 shrink-0 rounded-xl border border-emerald-300 bg-black object-cover shadow-xs"
+                        />
+                      ) : (
+                        <img
+                          src={selfFacePhoto.dataUrl}
+                          alt="فریم فیلم احراز هویت متقاضی"
+                          referrerPolicy="no-referrer"
+                          className="h-20 w-20 shrink-0 rounded-xl border border-emerald-300 bg-white object-cover shadow-xs"
+                        />
+                      )}
                       <div className="min-w-0 space-y-1">
                         <div className="truncate text-xs font-bold text-slate-900">
-                          {selfFacePhoto.name || 'تصویر زنده چهره متقاضی'}
+                          {selfFacePhoto.name || 'فیلم کوتاه احراز هویت متقاضی'}
                         </div>
                         <div className="flex items-center gap-1 text-[11px] font-bold text-emerald-700">
                           <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
-                          <span>تصویر چهره با موفقیت ثبت و به پرونده متصل شد</span>
+                          <span>فیلم احراز هویت با موفقیت ضبط و به پرونده متصل شد</span>
                         </div>
+                        {selfFacePhoto.readPrompt && (
+                          <p className="line-clamp-2 text-[10.5px] text-slate-600">
+                            متن قرائت‌شده: «{selfFacePhoto.readPrompt}»
+                          </p>
+                        )}
                       </div>
                     </div>
 
@@ -2264,8 +2370,8 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
                         onClick={() => setShowFaceCameraModal(true)}
                         className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 text-xs font-bold text-slate-700 transition hover:bg-slate-50"
                       >
-                        <Camera className="h-3.5 w-3.5" />
-                        <span>گرفتن عکس مجدد</span>
+                        <Video className="h-3.5 w-3.5" />
+                        <span>ضبط مجدد فیلم</span>
                       </button>
                       <button
                         type="button"
@@ -2280,15 +2386,15 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
                 ) : (
                   <div className="space-y-2.5">
                     <p className="text-[11px] leading-relaxed text-slate-600">
-                      برای احراز هویت دقیق ثبت‌کننده در سامانه سپهر، ثبت تصویر زنده چهره شما از طریق دوربین در همین مرحله الزامی است.
+                      برای احراز هویت دقیق ثبت‌کننده در سامانه سپهر، ضبط یک فیلم کوتاه با دوربین و قرائت متن نمایش‌داده‌شده در همین مرحله الزامی است.
                     </p>
                     <button
                       type="button"
                       onClick={() => setShowFaceCameraModal(true)}
                       className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-[#1D5BF0] px-4 py-2 text-xs font-bold text-white transition hover:bg-[#174CD0] active:scale-[0.98]"
                     >
-                      <Camera className="h-4 w-4 shrink-0" />
-                      <span>باز کردن دوربین و ثبت چهره</span>
+                      <Video className="h-4 w-4 shrink-0" />
+                      <span>باز کردن دوربین و ضبط فیلم احراز</span>
                     </button>
                   </div>
                 )}
@@ -2432,24 +2538,34 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2 text-xs font-extrabold text-slate-900">
-                      <Camera className="h-4 w-4 text-amber-700 shrink-0" />
-                      <span>ثبت تصویر زنده چهره فرد با دوربین</span>
+                      <Video className="h-4 w-4 text-amber-700 shrink-0" />
+                      <span>ضبط فیلم کوتاه احراز هویت فرد با قرائت متن</span>
                     </div>
                     <span className="text-[11px] font-bold text-rose-600">اجباری</span>
                   </div>
 
-                  {otherPerson.facePhotoDataUrl ? (
+                  {otherPerson.facePhotoDataUrl || otherPerson.faceVideoDataUrl ? (
                     <div className="mt-3 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                       <div className="flex items-center gap-3 min-w-0">
-                        <img
-                          src={otherPerson.facePhotoDataUrl}
-                          alt="تصویر چهره ثبت‌شده با دوربین"
-                          referrerPolicy="no-referrer"
-                          className="h-20 w-20 shrink-0 rounded-xl border border-slate-200 bg-slate-100 object-cover shadow-xs"
-                        />
+                        {otherPerson.faceVideoDataUrl ? (
+                          <video
+                            src={otherPerson.faceVideoDataUrl}
+                            poster={otherPerson.facePhotoDataUrl}
+                            controls
+                            playsInline
+                            className="h-20 w-28 shrink-0 rounded-xl border border-slate-200 bg-black object-cover shadow-xs"
+                          />
+                        ) : (
+                          <img
+                            src={otherPerson.facePhotoDataUrl}
+                            alt="فریم فیلم احراز هویت فرد"
+                            referrerPolicy="no-referrer"
+                            className="h-20 w-20 shrink-0 rounded-xl border border-slate-200 bg-slate-100 object-cover shadow-xs"
+                          />
+                        )}
                         <div className="min-w-0 space-y-1">
                           <div className="truncate text-xs font-bold text-slate-900">
-                            {otherPerson.facePhotoName || 'تصویر زنده دوربین'}
+                            {otherPerson.facePhotoName || 'فیلم کوتاه احراز هویت'}
                           </div>
                           <div
                             className={`text-[11px] font-bold ${
@@ -2457,9 +2573,14 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
                             }`}
                           >
                             {otherVerified
-                              ? 'تطبیق تصویر چهره و هویت سجلی تایید شد'
-                              : 'تصویر چهره ثبت شد · آماده احراز هویت'}
+                              ? 'تطبیق فیلم احراز هویت و هویت سجلی تایید شد'
+                              : 'فیلم کوتاه ضبط شد · آماده احراز هویت'}
                           </div>
+                          {otherPerson.faceVideoReadPrompt && (
+                            <p className="line-clamp-2 text-[10.5px] text-slate-600">
+                              متن قرائت‌شده: «{otherPerson.faceVideoReadPrompt}»
+                            </p>
+                          )}
                         </div>
                       </div>
 
@@ -2469,8 +2590,8 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
                           onClick={() => setShowFaceCameraModal(true)}
                           className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 text-xs font-bold text-slate-700 transition hover:bg-slate-50"
                         >
-                          <Camera className="h-3.5 w-3.5" />
-                          <span>گرفتن عکس مجدد</span>
+                          <Video className="h-3.5 w-3.5" />
+                          <span>ضبط مجدد فیلم</span>
                         </button>
                         <button
                           type="button"
@@ -2485,15 +2606,15 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
                   ) : (
                     <div className="mt-2.5 space-y-2.5">
                       <p className="text-[11px] leading-relaxed text-slate-600">
-                        جهت احراز هویت دقیق، چهره فرد باید در لحظه از طریق دوربین ثبت شود (امکان بارگذاری عکس از گالری غیرفعال است).
+                        جهت احراز هویت دقیق، چهره فرد باید هنگام قرائت متن کوتاه از طریق دوربین ضبط شود (امکان بارگذاری فایل از گالری غیرفعال است).
                       </p>
                       <button
                         type="button"
                         onClick={() => setShowFaceCameraModal(true)}
                         className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-amber-600 px-4 py-2 text-xs font-bold text-white transition hover:bg-amber-700 active:scale-[0.98]"
                       >
-                        <Camera className="h-4 w-4 shrink-0" />
-                        <span>باز کردن دوربین و ثبت چهره</span>
+                        <Video className="h-4 w-4 shrink-0" />
+                        <span>باز کردن دوربین و ضبط فیلم احراز</span>
                       </button>
                     </div>
                   )}
@@ -3370,12 +3491,20 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
                 <span>
                   {forOther
                     ? 'مشخصات ثبت‌کننده (شما) خودکار از سامانه دریافت شد'
-                    : 'مشخصات هویتی و تصویر چهره شما'}
+                    : 'مشخصات هویتی و فیلم کوتاه احراز هویت شما'}
                 </span>
               </div>
               <div className="flex flex-col gap-3 rounded-xl bg-white/80 p-3 text-xs text-slate-800 sm:flex-row sm:items-center">
                 {!forOther &&
-                  (selfFacePhoto.dataUrl ? (
+                  (selfFacePhoto.videoDataUrl ? (
+                    <video
+                      src={selfFacePhoto.videoDataUrl}
+                      poster={selfFacePhoto.dataUrl}
+                      controls
+                      playsInline
+                      className="h-16 w-24 shrink-0 rounded-xl border border-emerald-300 bg-black object-cover"
+                    />
+                  ) : selfFacePhoto.dataUrl ? (
                     <img
                       src={selfFacePhoto.dataUrl}
                       alt="تصویر چهره متقاضی"
@@ -3384,7 +3513,7 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
                     />
                   ) : (
                     <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-xl border border-dashed border-rose-300 bg-rose-50 text-rose-600">
-                      <Camera className="h-6 w-6" />
+                      <Video className="h-6 w-6" />
                     </div>
                   ))}
                 <div className="grid flex-1 grid-cols-1 gap-2 sm:grid-cols-2">
@@ -3406,9 +3535,9 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
                   </div>
                 </div>
               </div>
-              {!forOther && !selfFacePhoto.dataUrl && (
+              {!forOther && !selfFacePhoto.dataUrl && !selfFacePhoto.videoDataUrl && (
                 <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-[11px] font-bold text-rose-800">
-                  <span>ثبت تصویر زنده چهره شما با دوربین در گام اول اجباری است.</span>
+                  <span>ضبط فیلم کوتاه احراز هویت با دوربین در گام اول اجباری است.</span>
                   <button
                     type="button"
                     onClick={() => goToWizardStep(1)}
@@ -3428,20 +3557,28 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
                     <UserCheck className="h-4 w-4 text-amber-700" />
                     <span>صاحب اصلی پرونده (ثبت به جای فرد دیگر)</span>
                   </div>
-                  {otherPerson.facePhotoDataUrl &&
+                  {(otherPerson.facePhotoDataUrl || otherPerson.faceVideoDataUrl) &&
                   otherVerified &&
                   (!selectedRole.needsRepDoc || repDocName) ? (
                     <span className="text-[11px] font-bold text-emerald-700">
-                      احراز هویت و تصویر چهره تایید شده
+                      احراز هویت و فیلم کوتاه تایید شده
                     </span>
                   ) : (
                     <span className="text-[11px] font-bold text-rose-700">
-                      نیازمند تکمیل تصویر چهره و احراز هویت
+                      نیازمند تکمیل فیلم کوتاه احراز هویت و تایید هویت
                     </span>
                   )}
                 </div>
                 <div className="flex flex-col gap-3 rounded-xl bg-white/85 p-3 sm:flex-row sm:items-center">
-                  {otherPerson.facePhotoDataUrl ? (
+                  {otherPerson.faceVideoDataUrl ? (
+                    <video
+                      src={otherPerson.faceVideoDataUrl}
+                      poster={otherPerson.facePhotoDataUrl}
+                      controls
+                      playsInline
+                      className="h-16 w-24 shrink-0 rounded-xl border border-amber-200 bg-black object-cover"
+                    />
+                  ) : otherPerson.facePhotoDataUrl ? (
                     <img
                       src={otherPerson.facePhotoDataUrl}
                       alt={`تصویر چهره ${otherPerson.fullName || 'صاحب پرونده'}`}
@@ -3450,7 +3587,7 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
                     />
                   ) : (
                     <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-xl border border-dashed border-rose-300 bg-rose-50 text-rose-600">
-                      <Camera className="h-6 w-6" />
+                      <Video className="h-6 w-6" />
                     </div>
                   )}
                   <div className="grid flex-1 grid-cols-1 gap-1.5 sm:grid-cols-2">
@@ -4066,26 +4203,26 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
                 !citizenAddress.trim() ||
                 (citizenPostal && !postalCheck.valid) ||
                 !prevInsuranceExpiryValid ||
-                (!forOther && !selfFacePhoto.dataUrl) ||
+                (!forOther && !selfFacePhoto.dataUrl && !selfFacePhoto.videoDataUrl) ||
                 (!isRouteService && showTimeRange && !validatePersianDateInput(timeEnd).valid) ||
                 (forOther &&
                   (!otherPerson.fullName.trim() ||
                     !otherNidCheck.valid ||
-                    !otherPerson.facePhotoDataUrl ||
+                    (!otherPerson.facePhotoDataUrl && !otherPerson.faceVideoDataUrl) ||
                     (selectedRole.needsRepDoc && !repDocName) ||
                     !otherVerified))
               ) && (
                 <div className="flex items-center gap-1.5 text-[11px] text-amber-700">
                   <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
                   <span>
-                    {!forOther && !selfFacePhoto.dataUrl
-                      ? 'ثبت تصویر زنده چهره شما با دوربین در گام اول برای ثبت پرونده اجباری است.'
+                    {!forOther && !selfFacePhoto.dataUrl && !selfFacePhoto.videoDataUrl
+                      ? 'ضبط فیلم کوتاه احراز هویت با دوربین در گام اول برای ثبت پرونده اجباری است.'
                       : forOther && selectedRole.needsRepDoc && !repDocName
                       ? 'بارگذاری تصویر وکالت‌نامه یا معرفی‌نامه قانونی در گام اول اجباری است.'
-                      : forOther && !otherPerson.facePhotoDataUrl
-                      ? 'ثبت عکس چهره فرد با دوربین در گام اول برای احراز هویت و ثبت پرونده اجباری است.'
+                      : forOther && !otherPerson.facePhotoDataUrl && !otherPerson.faceVideoDataUrl
+                      ? 'ضبط فیلم کوتاه احراز هویت فرد با دوربین در گام اول اجباری است.'
                       : forOther && !otherVerified
-                      ? 'لطفاً در گام اول مشخصات و عکس چهره فرد را تایید هویت کنید.'
+                      ? 'لطفاً در گام اول مشخصات و فیلم احراز هویت فرد را تایید کنید.'
                       : !isRouteService && showTimeRange && !validatePersianDateInput(timeEnd).valid
                       ? 'لطفاً در گام دوم تاریخ دقیق شمسی اطلاع از موضوع را وارد کنید.'
                       : !prevInsuranceExpiryValid

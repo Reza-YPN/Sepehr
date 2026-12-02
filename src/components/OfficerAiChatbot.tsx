@@ -29,6 +29,8 @@ type ActivePanel = null | 'chat' | 'avatar';
 
 export const OfficerAiChatbot: React.FC<OfficerAiChatbotProps> = ({ context }) => {
   const [activePanel, setActivePanel] = useState<ActivePanel>(null);
+  const [isDockExpanded, setIsDockExpanded] = useState(false);
+  const [isDockHovered, setIsDockHovered] = useState(false);
   const [messages, setMessages] = useState<AssistantChatMessage[]>([]);
   const [inputText, setInputText] = useState('');
   const [isLoading, setIsLoading] = useState(false);
@@ -446,6 +448,7 @@ export const OfficerAiChatbot: React.FC<OfficerAiChatbotProps> = ({ context }) =
     const onAskEvent = (event: Event) => {
       const custom = event as CustomEvent<{ prompt?: string }>;
       const prompt = custom.detail?.prompt?.trim();
+      setIsDockExpanded(true);
       setActivePanel('chat');
       if (prompt) {
         void handleSendRef.current(prompt);
@@ -456,6 +459,15 @@ export const OfficerAiChatbot: React.FC<OfficerAiChatbotProps> = ({ context }) =
       window.removeEventListener('sepehr:ask-officer-ai', onAskEvent as EventListener);
     };
   }, []);
+
+  // Auto-collapse dock after 5 seconds when no panel is open and pointer isn't hovering
+  useEffect(() => {
+    if (!isDockExpanded || activePanel !== null || isDockHovered) return;
+    const timer = window.setTimeout(() => {
+      setIsDockExpanded(false);
+    }, 5000);
+    return () => window.clearTimeout(timer);
+  }, [isDockExpanded, activePanel, isDockHovered]);
 
   // Bottom offset clears mobile 56px bottom nav bar when in simple mode
   const cornerPositionCls =
@@ -480,7 +492,12 @@ export const OfficerAiChatbot: React.FC<OfficerAiChatbotProps> = ({ context }) =
     : 'کاربر در سامانه کلانتری مجازی سپهر است. خیلی کوتاه توضیح بده از این سامانه چه خدماتی می‌تواند بگیرد.';
 
   return (
-    <div className={`no-print fixed z-40 flex flex-col items-end ${cornerPositionCls}`} dir="rtl">
+    <div
+      className={`no-print fixed z-40 flex flex-col items-end ${cornerPositionCls}`}
+      dir="rtl"
+      onMouseEnter={() => setIsDockHovered(true)}
+      onMouseLeave={() => setIsDockHovered(false)}
+    >
       {/* PANEL A: COMPACT SPEAKING AVATAR MINI-CARD */}
       {activePanel === 'avatar' && (
         <section
@@ -861,68 +878,120 @@ export const OfficerAiChatbot: React.FC<OfficerAiChatbotProps> = ({ context }) =
         </section>
       )}
 
-      {/* DUAL TRIGGER DOCK: [ دستیار هوشمند | سروان ایرانی ] */}
-      <div
-        className={`flex items-stretch overflow-hidden rounded-2xl border shadow-lg transition ${
-          isOfficerMode
-            ? 'border-slate-700 bg-slate-900 text-white'
-            : 'border-blue-700 bg-[#1D5BF0] text-white'
-        }`}
-      >
-        {/* Part 1: Text Assistant Trigger */}
+      {/* COLLAPSED MINI LOGO OR EXPANDED DUAL TRIGGER DOCK */}
+      {!isDockExpanded && activePanel === null ? (
         <button
           type="button"
-          onClick={() => setActivePanel((p) => (p === 'chat' ? null : 'chat'))}
-          aria-expanded={activePanel === 'chat'}
-          aria-label="دستیار هوشمند متنی"
-          className={`flex min-h-[46px] items-center gap-2 px-3.5 py-2 text-xs font-extrabold transition active:scale-[0.98] whitespace-nowrap ${
-            activePanel === 'chat'
-              ? 'bg-white text-slate-900'
-              : 'hover:bg-white/10'
+          onClick={() => setIsDockExpanded(true)}
+          aria-label="باز کردن دستیار هوشمند سروان سپهر"
+          title="دستیار هوشمند سروان سپهر (سروان ایرانی)"
+          className={`group relative flex h-14 w-14 items-center justify-center rounded-2xl border shadow-xl transition-all duration-200 hover:scale-105 active:scale-95 ${
+            isOfficerMode
+              ? 'border-slate-700 bg-slate-900 text-white'
+              : 'border-blue-600 bg-gradient-to-br from-[#1D5BF0] to-[#1E40AF] text-white'
           }`}
         >
-          {activePanel === 'chat' ? (
-            <X className="h-4 w-4 shrink-0" />
-          ) : (
-            <Bot className="h-4.5 w-4.5 shrink-0" />
-          )}
-          <span>{isOfficerMode ? 'دستیار هوشمند مأمور' : 'دستیار هوشمند'}</span>
+          <SpeakingAvatarPortrait
+            variant={isOfficerMode ? 'officer' : 'citizen'}
+            speechLevel={speechLevel}
+            isSpeaking={isSpeaking}
+            isLoading={isAvatarBusy}
+            size="sm"
+          />
+          <span
+            className="absolute -top-1 -right-1 flex h-4 w-4 items-center justify-center rounded-full bg-emerald-400 ring-2 ring-white"
+            aria-hidden="true"
+          >
+            <Sparkles className="h-2.5 w-2.5 text-slate-900" />
+          </span>
+          <span className="pointer-events-none absolute -top-7 left-0 whitespace-nowrap rounded-lg bg-slate-900/90 px-2 py-0.5 text-[10px] font-bold text-white opacity-0 shadow-sm transition group-hover:opacity-100">
+            سروان سپهر · کلیک کنید
+          </span>
         </button>
-
-        <span
-          aria-hidden="true"
-          className={`w-px self-stretch ${
-            activePanel ? 'bg-slate-200' : 'bg-white/20'
-          }`}
-        />
-
-        {/* Part 2: Speaking Avatar Trigger (Sarvan Irani) */}
-        <button
-          type="button"
-          onClick={handleOpenAvatarPanel}
-          aria-expanded={activePanel === 'avatar'}
-          aria-label="سروان ایرانی"
-          className={`relative flex min-h-[46px] items-center gap-2 px-3 py-1.5 text-xs font-extrabold transition active:scale-[0.98] whitespace-nowrap ${
-            activePanel === 'avatar'
-              ? 'bg-white text-slate-900'
-              : 'hover:bg-white/10'
+      ) : (
+        <div
+          className={`sepehr-modal-pop flex items-stretch overflow-hidden rounded-2xl border shadow-lg transition ${
+            isOfficerMode
+              ? 'border-slate-700 bg-slate-900 text-white'
+              : 'border-blue-700 bg-[#1D5BF0] text-white'
           }`}
         >
-          <div className="relative flex items-center justify-center">
-            <SpeakingAvatarPortrait
-              variant={isOfficerMode ? 'officer' : 'citizen'}
-              speechLevel={speechLevel}
-              isSpeaking={isSpeaking}
-              isLoading={isAvatarBusy}
-              size="sm"
-            />
-            {isSpeaking && (
-              <span className="absolute -top-0.5 -right-0.5 h-2.5 w-2.5 animate-ping rounded-full bg-emerald-400" />
+          {/* Part 1: Text Assistant Trigger */}
+          <button
+            type="button"
+            onClick={() => {
+              setIsDockExpanded(true);
+              setActivePanel((p) => (p === 'chat' ? null : 'chat'));
+            }}
+            aria-expanded={activePanel === 'chat'}
+            aria-label="دستیار هوشمند متنی"
+            className={`flex min-h-[46px] items-center gap-2 px-3.5 py-2 text-xs font-extrabold transition active:scale-[0.98] whitespace-nowrap ${
+              activePanel === 'chat'
+                ? 'bg-white text-slate-900'
+                : 'hover:bg-white/10'
+            }`}
+          >
+            {activePanel === 'chat' ? (
+              <X className="h-4 w-4 shrink-0" />
+            ) : (
+              <Bot className="h-4.5 w-4.5 shrink-0" />
             )}
-          </div>
-          <span>سروان ایرانی</span>
-        </button>
-      </div>
+            <span>{isOfficerMode ? 'دستیار هوشمند مأمور' : 'دستیار هوشمند'}</span>
+          </button>
+
+          <span
+            aria-hidden="true"
+            className={`w-px self-stretch ${
+              activePanel ? 'bg-slate-200' : 'bg-white/20'
+            }`}
+          />
+
+          {/* Part 2: Speaking Avatar Trigger (Sarvan Irani) */}
+          <button
+            type="button"
+            onClick={() => {
+              setIsDockExpanded(true);
+              handleOpenAvatarPanel();
+            }}
+            aria-expanded={activePanel === 'avatar'}
+            aria-label="سروان ایرانی"
+            className={`relative flex min-h-[46px] items-center gap-2 px-3 py-1.5 text-xs font-extrabold transition active:scale-[0.98] whitespace-nowrap ${
+              activePanel === 'avatar'
+                ? 'bg-white text-slate-900'
+                : 'hover:bg-white/10'
+            }`}
+          >
+            <div className="relative flex items-center justify-center">
+              <SpeakingAvatarPortrait
+                variant={isOfficerMode ? 'officer' : 'citizen'}
+                speechLevel={speechLevel}
+                isSpeaking={isSpeaking}
+                isLoading={isAvatarBusy}
+                size="sm"
+              />
+              {isSpeaking && (
+                <span className="absolute -top-0.5 -right-0.5 h-2.5 w-2.5 animate-ping rounded-full bg-emerald-400" />
+              )}
+            </div>
+            <span>سروان ایرانی</span>
+          </button>
+
+          {activePanel === null && (
+            <>
+              <span aria-hidden="true" className="w-px self-stretch bg-white/20" />
+              <button
+                type="button"
+                onClick={() => setIsDockExpanded(false)}
+                aria-label="جمع کردن نوار دستیار"
+                title="جمع کردن نوار"
+                className="flex min-h-[46px] items-center justify-center px-2 text-white/80 transition hover:bg-white/10 hover:text-white"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </>
+          )}
+        </div>
+      )}
     </div>
   );
 };

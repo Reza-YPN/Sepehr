@@ -1,17 +1,50 @@
 import {
+  CaseClassificationType,
   OfficerSession,
   SepehrTrackedCase,
+  StationAdminSettings,
   StationDepartmentId,
   UserRole,
 } from '../types/sepehr';
 import { toEnglishDigits } from './validators';
 
-export type OfficerScopeId = 'referral' | StationDepartmentId;
-export type OfficerInboxTab = 'new' | 'viewed' | 'returned';
+export type OfficerScopeId =
+  | 'station_chief'
+  | 'deputy_chief'
+  | 'deputy_judicial'
+  | 'duty_officer'
+  | 'officer_110'
+  | 'investigation_officer'
+  | 'referral'
+  | StationDepartmentId;
+
+export type OfficerInboxTab = 'new' | 'in_progress' | 'closed';
+
+export const DEFAULT_ADMIN_SETTINGS: StationAdminSettings = {
+  chiefPresent: true,
+  deputyPresent: true,
+  fallbackIntakeRole: 'duty_officer',
+  dutyOfficerActsForAll: true,
+  caseClassLabels: {
+    class_21: '۲۱ کلاسه (بایگانی و ثبت گزارش در کلانتری)',
+    class_7: '۷ کلاسه (رسیدگی و حل‌وفصل داخلی کلانتری)',
+    specialized_police: 'ارجاع مستقیم به پلیس‌های تخصصی (آگاهی / فتا / ...)',
+  },
+  newsSectionTitles: {
+    normal: 'اخبار عادی کلانتری',
+    important: 'اخبار مهم و فوری (ارجاع به معاون قضایی)',
+  },
+};
 
 export interface StationDepartmentDef {
   id: StationDepartmentId;
-  role: Exclude<UserRole, 'citizen' | 'referral_officer'>;
+  role:
+    | 'dept_judicial'
+    | 'dept_prevention'
+    | 'dept_intelligence'
+    | 'dept_social'
+    | 'dept_admin_support'
+    | 'dept_investigation';
   title: string;
   headTitle: string;
   shortDesc: string;
@@ -52,7 +85,7 @@ export const STATION_DEPARTMENTS: StationDepartmentDef[] = [
     role: 'dept_social',
     title: 'دایره اجتماعی',
     headTitle: 'رئیس دایره اجتماعی',
-    shortDesc: 'مددکاری اجتماعی، صلح و سازش، اختلافات خانوادگی و محلی و امور مشاوره‌ای',
+    shortDesc: 'اختلافات خانوادگی، صلح و سازش، امور حمایتی و کفالت کلانتری',
     accentCls: 'from-teal-600 to-emerald-700',
     badgeCls: 'bg-teal-50 text-teal-700 border-teal-200',
   },
@@ -61,7 +94,7 @@ export const STATION_DEPARTMENTS: StationDepartmentDef[] = [
     role: 'dept_admin_support',
     title: 'دایره اداری و پشتیبانی',
     headTitle: 'رئیس دایره اداری و پشتیبانی',
-    shortDesc: 'امور دبیرخانه، گواهی مفقودی مدارک و پلاک، تایید عکس و خدمات غیرجرمی کلانتری',
+    shortDesc: 'امور دبیرخانه، مفقودی مدارک و پلاک، ترخیص وسیله نقلیه، تایید عکس و خدمات غیرجرمی',
     accentCls: 'from-slate-600 to-slate-800',
     badgeCls: 'bg-slate-100 text-slate-700 border-slate-300',
   },
@@ -70,7 +103,7 @@ export const STATION_DEPARTMENTS: StationDepartmentDef[] = [
     role: 'dept_investigation',
     title: 'دایره تجسس',
     headTitle: 'رئیس دایره تجسس',
-    shortDesc: 'تحقیقات میدانی و کشف جرایم، سرقت خودرو و اموال، ضرب و جرح و تخریب',
+    shortDesc: 'تحقیقات میدانی و کشف جرایم، سرقت لوازم و خودرو، ضرب و جرح و تخریب',
     accentCls: 'from-amber-600 to-orange-700',
     badgeCls: 'bg-amber-50 text-amber-800 border-amber-200',
   },
@@ -82,14 +115,27 @@ export interface OfficerPermissions {
   scopeBadgeLabel: string;
   scopeSummary: string;
   canAccessOfficerPortal: boolean;
+  isSuperAdmin: boolean;
+  isChiefOrDeputy: boolean;
+  isActingForAll: boolean;
   isReferralOfficer: boolean;
+  is110Officer: boolean;
+  isInvestigationOfficer: boolean;
+  isJudicialDeputy: boolean;
   canReferCases: boolean;
+  canAssignInvestigator: boolean;
   canViewFullDetails: boolean;
   canReturnToCitizen: boolean;
   canReturnToReferral: boolean;
+  canRemandSubjectMismatch: boolean;
   canIssueCertificate: boolean;
   canAddDepartmentNote: boolean;
   canCloseCase: boolean;
+  canAccessNews: boolean;
+  canReferNewsToJudicial: boolean;
+  canCreate110Report: boolean;
+  canSendToProsecutor: boolean;
+  canAccessAdminPanel: boolean;
 }
 
 export interface OfficerPresetProfile {
@@ -107,10 +153,76 @@ export interface OfficerPresetProfile {
 }
 
 /**
- * پروفایل‌های شغلی مأمورین کلانتری جهت تطبیق با کد ملی یا سوییچ آزمایشی
+ * پروفایل‌های شغلی مأمورین و فرماندهی کلانتری جهت تطبیق با کد ملی یا سوییچ آزمایشی
  * [API_INTEGRATION_POINT: OFFICER_RBAC_AUTH]
  */
 export const OFFICER_PRESET_PROFILES: OfficerPresetProfile[] = [
+  {
+    id: 'station-chief-126',
+    nationalId: '0000112233',
+    fullName: 'سرهنگ‌دوم محمدجواد منصوری',
+    personnelCode: '۱۰۱۲۴۵',
+    rankTitle: 'رئیس کلانتری (ادمین کل سامانه)',
+    role: 'station_chief',
+    roleLabel: 'رئیس کلانتری (ادمین کل)',
+    assignedUnit: 'فرماندهی کلانتری ۱۲۶ تهرانپارس',
+    stationName: 'کلانتری ۱۲۶ تهرانپارس',
+    unitScopeHint:
+      'ادمین کل سامانه · دریافت اولیه تمامی پرونده‌ها و اخبار کلانتری، ارجاع، تعیین جانشین و افسر نگهبان همه‌کاره، و ویرایش عناوین کلاسه‌بندی',
+  },
+  {
+    id: 'deputy-chief-126',
+    nationalId: '0000223344',
+    fullName: 'سرگرد علی‌اکبر رضوانی',
+    personnelCode: '۲۰۴۸۱۱',
+    rankTitle: 'جانشین رئیس کلانتری',
+    role: 'deputy_chief',
+    roleLabel: 'جانشین رئیس کلانتری',
+    assignedUnit: 'جانشینی فرماندهی کلانتری ۱۲۶ تهرانپارس',
+    stationName: 'کلانتری ۱۲۶ تهرانپارس',
+    unitScopeHint:
+      'در غیاب رئیس کلانتری، دریافت و توزیع پرونده‌ها، پیگیری دوایر، مدیریت اخبار کلانتری و نظارت بر اقدامات',
+  },
+  {
+    id: 'deputy-judicial-126',
+    nationalId: '0000334455',
+    fullName: 'سروان محسن تقوی',
+    personnelCode: '۳۰۱۹۸۷',
+    rankTitle: 'معاون قضایی کلانتری',
+    role: 'deputy_judicial',
+    departmentId: 'judicial',
+    roleLabel: 'معاون قضایی کلانتری',
+    assignedUnit: 'معاونت قضایی کلانتری ۱۲۶ تهرانپارس',
+    stationName: 'کلانتری ۱۲۶ تهرانپارس',
+    unitScopeHint:
+      'رسیدگی به اخبار مهم ارجاع‌شده از سوی رئیس کلانتری (آتش‌سوزی و حوادث خاص)، پرونده‌های قضایی و ارسال پرونده به دادسرا',
+  },
+  {
+    id: 'duty-officer-126',
+    nationalId: '0000445566',
+    fullName: 'ستوان‌یکم امیرحسین کریمی‌فر',
+    personnelCode: '۴۰۰۵۳۱',
+    rankTitle: 'افسر نگهبان کلانتری',
+    role: 'duty_officer',
+    roleLabel: 'افسر نگهبان کلانتری',
+    assignedUnit: 'واحد افسر نگهبانی کلانتری ۱۲۶ تهرانپارس',
+    stationName: 'کلانتری ۱۲۶ تهرانپارس',
+    unitScopeHint:
+      'همه‌کاره کلانتری در نبود سایر مأمورین (تاییدشده توسط رئیس کلانتری) · دسترسی کامل به کارتابل ارجاع، دوایر، اخبار و ثبت ۱۱٠',
+  },
+  {
+    id: 'officer-110-126',
+    nationalId: '0000556677',
+    fullName: 'ستوان‌یکم مهدی یوسفی',
+    personnelCode: '۴۱۸۳۲۰',
+    rankTitle: 'افسر ۱۱٠ کلانتری',
+    role: 'officer_110',
+    roleLabel: 'افسر ۱۱۰ کلانتری',
+    assignedUnit: 'واحد فوریت‌های پلیسی ۱۱۰ کلانتری ۱۲۶',
+    stationName: 'کلانتری ۱۲۶ تهرانپارس',
+    unitScopeHint:
+      'ثبت سیستمی شکایات و وقایع ۱۱۰، صدور و پیامک کد خبر به شهروند و ارسال مستقیم به افسر ارجاع کلانتری',
+  },
   {
     id: 'referral-officer-126',
     nationalId: '0011223344',
@@ -122,7 +234,21 @@ export const OFFICER_PRESET_PROFILES: OfficerPresetProfile[] = [
     assignedUnit: 'واحد ارجاع و توزیع پرونده کلانتری ۱۲۶ تهرانپارس',
     stationName: 'کلانتری ۱۲۶ تهرانپارس',
     unitScopeHint:
-      'مطالعه خلاصه پرونده‌های ورودی از سامانه سپهر و توزیع و ارجاع آن‌ها به رؤسای دوایر و معاونت‌های شش‌گانه کلانتری',
+      'دریافت پرونده‌ها از رئیس کلانتری یا شکایات ۱۱۰، تعیین کلاسه‌بندی و ارجاع به افسر تحقیق یا رؤسای دوایر ۶گانه',
+  },
+  {
+    id: 'investigation-officer-126',
+    nationalId: '0000667788',
+    fullName: 'سروان ابوالفضل قاسمی',
+    personnelCode: '۳۱۹۷۴۲',
+    rankTitle: 'افسر تحقیق کلانتری',
+    role: 'investigation_officer',
+    departmentId: 'investigation',
+    roleLabel: 'افسر تحقیق کلانتری',
+    assignedUnit: 'واحد تحقیقات کلانتری ۱۲۶ تهرانپارس',
+    stationName: 'کلانتری ۱۲۶ تهرانپارس',
+    unitScopeHint:
+      'انجام تحقیقات پرونده‌های ارجاعی از افسر ارجاع (از جمله پرونده‌های ۱۱٠)، پیگیری گواهی پزشکی قانونی و ارسال به دادسرا',
   },
   {
     id: 'dept-judicial',
@@ -172,9 +298,9 @@ export const OFFICER_PRESET_PROFILES: OfficerPresetProfile[] = [
     role: 'dept_social',
     departmentId: 'social',
     roleLabel: 'رئیس دایره اجتماعی',
-    assignedUnit: 'دایره اجتماعی و مشاوره کلانتری',
+    assignedUnit: 'دایره اجتماعی کلانتری',
     stationName: 'کلانتری ۱۲۶ تهرانپارس',
-    unitScopeHint: 'پرونده‌های خانوادگی، صلح و سازش، اختلافات همسایگی و ارجاعات مددکاری',
+    unitScopeHint: 'پرونده‌های خانوادگی، صلح و سازش، اختلافات همسایگی و امور حمایتی',
   },
   {
     id: 'dept-admin-support',
@@ -187,7 +313,7 @@ export const OFFICER_PRESET_PROFILES: OfficerPresetProfile[] = [
     roleLabel: 'رئیس دایره اداری و پشتیبانی',
     assignedUnit: 'دایره اداری و پشتیبانی کلانتری',
     stationName: 'کلانتری ۱۲۶ تهرانپارس',
-    unitScopeHint: 'مفقودی پلاک و مدارک، تایید عکس، گواهی‌های غیرجرمی و امور اداری دبیرخانه',
+    unitScopeHint: 'مفقودی پلاک و مدارک، ترخیص خودرو و موتورسیکلت، تایید عکس و امور دبیرخانه',
   },
   {
     id: 'dept-investigation',
@@ -200,7 +326,7 @@ export const OFFICER_PRESET_PROFILES: OfficerPresetProfile[] = [
     roleLabel: 'رئیس دایره تجسس',
     assignedUnit: 'دایره تجسس کلانتری',
     stationName: 'کلانتری ۱۲۶ تهرانپارس',
-    unitScopeHint: 'پرونده‌های سرقت خودرو/منزل/اموال، ضرب و جرح، تحقیقات میدانی و کشف جرم',
+    unitScopeHint: 'پرونده‌های سرقت لوازم خودرو/دوچرخه/اموال، ضرب و جرح، تحقیقات میدانی و کشف جرم',
   },
 ];
 
@@ -268,6 +394,7 @@ export function getDepartmentDef(deptId?: StationDepartmentId): StationDepartmen
 export function getDepartmentIdFromRole(role: UserRole): StationDepartmentId | undefined {
   switch (role) {
     case 'dept_judicial':
+    case 'deputy_judicial':
       return 'judicial';
     case 'dept_prevention':
       return 'prevention';
@@ -278,6 +405,7 @@ export function getDepartmentIdFromRole(role: UserRole): StationDepartmentId | u
     case 'dept_admin_support':
       return 'admin_support';
     case 'dept_investigation':
+    case 'investigation_officer':
       return 'investigation';
     default:
       return undefined;
@@ -285,24 +413,145 @@ export function getDepartmentIdFromRole(role: UserRole): StationDepartmentId | u
 }
 
 export function getOfficerScopeId(session: OfficerSession): OfficerScopeId {
+  if (session.role === 'station_chief') return 'station_chief';
+  if (session.role === 'deputy_chief') return 'deputy_chief';
+  if (session.role === 'deputy_judicial') return 'deputy_judicial';
+  if (session.role === 'duty_officer') return 'duty_officer';
+  if (session.role === 'officer_110') return 'officer_110';
+  if (session.role === 'investigation_officer') return 'investigation_officer';
   return getDepartmentIdFromRole(session.role) || 'referral';
 }
 
-export function getOfficerPermissions(session: OfficerSession): OfficerPermissions {
+export function getRoleDisplayLabel(role: UserRole): string {
+  switch (role) {
+    case 'station_chief':
+      return 'رئیس کلانتری (ادمین کل)';
+    case 'deputy_chief':
+      return 'جانشین رئیس کلانتری';
+    case 'deputy_judicial':
+      return 'معاون قضایی کلانتری';
+    case 'duty_officer':
+      return 'افسر نگهبان کلانتری';
+    case 'officer_110':
+      return 'افسر ۱۱٠ کلانتری';
+    case 'referral_officer':
+      return 'افسر ارجاع کلانتری';
+    case 'investigation_officer':
+      return 'افسر تحقیق کلانتری';
+    case 'citizen':
+      return 'شهروند';
+    default: {
+      const dept = getDepartmentDef(getDepartmentIdFromRole(role));
+      return dept ? dept.headTitle : 'مأمور کلانتری';
+    }
+  }
+}
+
+export function getOfficerPermissions(
+  session: OfficerSession,
+  adminSettings: StationAdminSettings = DEFAULT_ADMIN_SETTINGS
+): OfficerPermissions {
   if (session.role === 'citizen') {
     return {
       scopeId: 'referral',
       scopeBadgeLabel: 'شهروند',
       scopeSummary: 'دسترسی درگاه شهروندی',
       canAccessOfficerPortal: false,
+      isSuperAdmin: false,
+      isChiefOrDeputy: false,
+      isActingForAll: false,
       isReferralOfficer: false,
+      is110Officer: false,
+      isInvestigationOfficer: false,
+      isJudicialDeputy: false,
       canReferCases: false,
+      canAssignInvestigator: false,
       canViewFullDetails: false,
       canReturnToCitizen: false,
       canReturnToReferral: false,
+      canRemandSubjectMismatch: false,
       canIssueCertificate: false,
       canAddDepartmentNote: false,
       canCloseCase: false,
+      canAccessNews: false,
+      canReferNewsToJudicial: false,
+      canCreate110Report: false,
+      canSendToProsecutor: false,
+      canAccessAdminPanel: false,
+    };
+  }
+
+  const isSuperAdmin = session.role === 'station_chief';
+  const isChiefOrDeputy = session.role === 'station_chief' || session.role === 'deputy_chief';
+  const isActingForAll =
+    session.role === 'duty_officer' && adminSettings.dutyOfficerActsForAll;
+
+  if (isChiefOrDeputy || isActingForAll) {
+    return {
+      scopeId: getOfficerScopeId(session),
+      scopeBadgeLabel: isSuperAdmin
+        ? 'رئیس کلانتری · ادمین کل سامانه'
+        : session.role === 'deputy_chief'
+        ? 'جانشین رئیس کلانتری'
+        : 'افسر نگهبان (جانشین همه‌کاره)',
+      scopeSummary: isSuperAdmin
+        ? 'ادمین کل سامانه · ورود اولیه تمامی پرونده‌ها، ارجاع به افسر ارجاع/تحقیق و دوایر ۶گانه، مدیریت اخبار مهم و تنظیمات کلانتری'
+        : session.role === 'deputy_chief'
+        ? 'جانشینی رئیس کلانتری · ارجاع پرونده‌ها، رسیدگی و مدیریت اخبار در غیاب رئیس کلانتری'
+        : 'افسر نگهبان کلانتری با اختیار کامل (در نبود سایر مأموران جایگزین تمام نقش‌های کلانتری است)',
+      canAccessOfficerPortal: true,
+      isSuperAdmin,
+      isChiefOrDeputy,
+      isActingForAll,
+      isReferralOfficer: true,
+      is110Officer: false,
+      isInvestigationOfficer: false,
+      isJudicialDeputy: false,
+      canReferCases: true,
+      canAssignInvestigator: true,
+      canViewFullDetails: true,
+      canReturnToCitizen: true,
+      canReturnToReferral: false,
+      canRemandSubjectMismatch: true,
+      canIssueCertificate: true,
+      canAddDepartmentNote: true,
+      canCloseCase: true,
+      canAccessNews: true,
+      canReferNewsToJudicial: isChiefOrDeputy || isActingForAll,
+      canCreate110Report: true,
+      canSendToProsecutor: true,
+      canAccessAdminPanel: isChiefOrDeputy,
+    };
+  }
+
+  if (session.role === 'officer_110') {
+    return {
+      scopeId: 'officer_110',
+      scopeBadgeLabel: 'افسر ۱۱۰ کلانتری',
+      scopeSummary:
+        'ثبت سیستمی گزارش‌ها و شکایات فوریتی ۱۱۰، تولید و پیامک کد خبر به شهروند و ارسال مستقیم به کارتابل افسر ارجاع',
+      canAccessOfficerPortal: true,
+      isSuperAdmin: false,
+      isChiefOrDeputy: false,
+      isActingForAll: false,
+      isReferralOfficer: false,
+      is110Officer: true,
+      isInvestigationOfficer: false,
+      isJudicialDeputy: false,
+      canReferCases: false,
+      canAssignInvestigator: false,
+      canViewFullDetails: true,
+      canReturnToCitizen: false,
+      canReturnToReferral: false,
+      canRemandSubjectMismatch: true,
+      canIssueCertificate: false,
+      canAddDepartmentNote: true,
+      canCloseCase: false,
+      canAccessNews: true,
+      canReferNewsToJudicial: false,
+      canCreate110Report: true,
+      canSendToProsecutor: false,
+      canAccessAdminPanel: false,
     };
   }
 
@@ -311,16 +560,93 @@ export function getOfficerPermissions(session: OfficerSession): OfficerPermissio
       scopeId: 'referral',
       scopeBadgeLabel: 'افسر ارجاع کلانتری',
       scopeSummary:
-        'مشاهده خلاصه پرونده‌های ورودی از سامانه سپهر جهت تصمیم‌گیری و ارجاع به رؤسای دوایر و معاونت‌های شش‌گانه کلانتری',
+        'دریافت پرونده‌های ارجاع‌شده از رئیس کلانتری یا گزارش‌های ۱۱۰، تعیین کلاسه‌بندی و ارجاع به افسر تحقیق یا دوایر ۶گانه',
       canAccessOfficerPortal: true,
+      isSuperAdmin: false,
+      isChiefOrDeputy: false,
+      isActingForAll: false,
       isReferralOfficer: true,
+      is110Officer: false,
+      isInvestigationOfficer: false,
+      isJudicialDeputy: false,
       canReferCases: true,
-      canViewFullDetails: false,
+      canAssignInvestigator: true,
+      canViewFullDetails: true,
       canReturnToCitizen: true,
       canReturnToReferral: false,
+      canRemandSubjectMismatch: true,
       canIssueCertificate: false,
-      canAddDepartmentNote: false,
+      canAddDepartmentNote: true,
       canCloseCase: false,
+      canAccessNews: false,
+      canReferNewsToJudicial: false,
+      canCreate110Report: true,
+      canSendToProsecutor: false,
+      canAccessAdminPanel: false,
+    };
+  }
+
+  if (session.role === 'investigation_officer') {
+    return {
+      scopeId: 'investigation_officer',
+      departmentId: 'investigation',
+      scopeBadgeLabel: 'افسر تحقیق کلانتری',
+      scopeSummary:
+        'انجام تحقیقات پرونده‌های ارجاعی از افسر ارجاع (از جمله شکایات ۱۱۰)، بررسی گواهی پزشکی قانونی و ارسال پرونده به دادسرا',
+      canAccessOfficerPortal: true,
+      isSuperAdmin: false,
+      isChiefOrDeputy: false,
+      isActingForAll: false,
+      isReferralOfficer: false,
+      is110Officer: false,
+      isInvestigationOfficer: true,
+      isJudicialDeputy: false,
+      canReferCases: false,
+      canAssignInvestigator: false,
+      canViewFullDetails: true,
+      canReturnToCitizen: true,
+      canReturnToReferral: true,
+      canRemandSubjectMismatch: true,
+      canIssueCertificate: true,
+      canAddDepartmentNote: true,
+      canCloseCase: true,
+      canAccessNews: false,
+      canReferNewsToJudicial: false,
+      canCreate110Report: false,
+      canSendToProsecutor: true,
+      canAccessAdminPanel: false,
+    };
+  }
+
+  if (session.role === 'deputy_judicial') {
+    return {
+      scopeId: 'deputy_judicial',
+      departmentId: 'judicial',
+      scopeBadgeLabel: 'معاون قضایی کلانتری',
+      scopeSummary:
+        'رسیدگی به اخبار مهم ارجاعی رئیس کلانتری، پرونده‌های قضایی و پرونده‌های نیازمند ارسال به دادسرا',
+      canAccessOfficerPortal: true,
+      isSuperAdmin: false,
+      isChiefOrDeputy: false,
+      isActingForAll: false,
+      isReferralOfficer: false,
+      is110Officer: false,
+      isInvestigationOfficer: false,
+      isJudicialDeputy: true,
+      canReferCases: false,
+      canAssignInvestigator: false,
+      canViewFullDetails: true,
+      canReturnToCitizen: true,
+      canReturnToReferral: true,
+      canRemandSubjectMismatch: true,
+      canIssueCertificate: true,
+      canAddDepartmentNote: true,
+      canCloseCase: true,
+      canAccessNews: true,
+      canReferNewsToJudicial: false,
+      canCreate110Report: false,
+      canSendToProsecutor: true,
+      canAccessAdminPanel: false,
     };
   }
 
@@ -330,31 +656,71 @@ export function getOfficerPermissions(session: OfficerSession): OfficerPermissio
   return {
     scopeId: deptId || 'judicial',
     departmentId: deptId,
-    scopeBadgeLabel: deptDef?.headTitle || session.rankTitle,
+    scopeBadgeLabel: deptDef?.headTitle || getRoleDisplayLabel(session.role),
     scopeSummary:
       deptDef?.shortDesc ||
       'مشاهده کامل جزئیات پرونده‌های ارجاع‌شده به دایره و اقدام نهایی',
     canAccessOfficerPortal: true,
+    isSuperAdmin: false,
+    isChiefOrDeputy: false,
+    isActingForAll: false,
     isReferralOfficer: false,
+    is110Officer: false,
+    isInvestigationOfficer: false,
+    isJudicialDeputy: false,
     canReferCases: false,
+    canAssignInvestigator: false,
     canViewFullDetails: true,
     canReturnToCitizen: true,
     canReturnToReferral: true,
+    canRemandSubjectMismatch: true,
     canIssueCertificate: true,
     canAddDepartmentNote: true,
     canCloseCase: true,
+    canAccessNews: false,
+    canReferNewsToJudicial: false,
+    canCreate110Report: false,
+    canSendToProsecutor: deptId === 'judicial' || deptId === 'investigation',
+    canAccessAdminPanel: false,
   };
 }
 
-export function getRoleDisplayLabel(role: UserRole): string {
-  if (role === 'referral_officer') return 'افسر ارجاع کلانتری';
-  const dept = getDepartmentDef(getDepartmentIdFromRole(role));
-  if (dept) return dept.headTitle;
-  return 'شهروند';
+/**
+ * پیشنهاد هوشمند یکی از ۳ کلاسه‌بندی اصلی پرونده در کلانتری:
+ * ۲۱ کلاسه (بایگانی/گزارش)، ۷ کلاسه (حل داخلی کلانتری)، یا ارجاع مستقیم به پلیس تخصصی
+ */
+export function suggestCaseClassification(
+  item: SepehrTrackedCase
+): CaseClassificationType {
+  if (item.caseClass) return item.caseClass;
+
+  const code = (item.caseTypeCode || '').toUpperCase().trim();
+  const hay = `${item.title} ${item.note || ''} ${item.targetReferralUnit || ''}`;
+
+  // ۳. پرونده‌های مهم که مستقیم به پلیس‌های تخصصی (آگاهی / فتا / جنایی) ارجاع می‌شوند
+  if (
+    ['CR-01', 'CR-02', 'CR-04', 'CR-07', 'CR-08', 'CR-24', 'CR-26', 'CR-35'].includes(code) ||
+    hay.includes('قتل') ||
+    hay.includes('سرقت منزل') ||
+    hay.includes('سرقت مغازه') ||
+    hay.includes('پلیس تخصصی') ||
+    hay.includes('آگاهی') ||
+    hay.includes('پلیس فتا')
+  ) {
+    return 'specialized_police';
+  }
+
+  // ۱. پرونده‌های خدماتی و گزارش‌های غیرجرمی که مستقیم در ۲۱ کلاسه کلانتری بایگانی/ثبت می‌شوند
+  if (code.startsWith('SV-') && !['SV-27'].includes(code)) {
+    return 'class_21';
+  }
+
+  // ۲. پرونده‌های داخلی kl (مانند سرقت لوازم خودرو CR-03، سرقت دوچرخه CR-10، نزاع/تخریب جزئی) -> ۷ کلاسه
+  return 'class_7';
 }
 
 /**
- * تشخیص دایره پیش‌فرض متناسب با موضوع پرونده برای موارد قدیمی یا تحلیل هوشمند
+ * تشخیص دایره پیش‌فرض متناسب با موضوع پرونده
  */
 export function inferDefaultDepartmentForCase(
   item: SepehrTrackedCase,
@@ -365,9 +731,6 @@ export function inferDefaultDepartmentForCase(
   const code = (item.caseTypeCode || '').toUpperCase().trim();
   const text = `${item.title} ${item.note || ''} ${item.targetReferralUnit || ''}`;
 
-  // ۱. تطبیق دقیق بر اساس کد موضوع پرونده (پیش از بررسی کلمات کلیدی تا سرقت پلاک/مدارک اشتباهاً به دایره اداری نرود)
-
-  // الف) دایره تجسس: سرقت‌ها (از جمله سرقت خودرو، پلاک، لوازم، گوشی، منزل، مغازه و سرقت نافرجام)، ضرب و جرح، نزاع، تخریب، تصادف جرحی و گم‌شدن اشخاص
   if (
     [
       'CR-01',
@@ -395,12 +758,10 @@ export function inferDefaultDepartmentForCase(
     return 'investigation';
   }
 
-  // ب) معاونت اطلاعات: برداشت اینترنتی، مزاحمت تلفنی و پیامکی، آبروریزی فضای مجازی و هک
   if (['CR-13', 'CR-24', 'CR-26', 'CR-27'].includes(code)) {
     return 'intelligence';
   }
 
-  // ج) دایره خدمات قضایی: کلاهبرداری، خیانت در امانت، فروش مال غیر، چک، جعل، اخاذی، تصرف/ورود به عنف، احکام و مرجوعه‌های قضایی
   if (
     [
       'CR-12',
@@ -425,7 +786,6 @@ export function inferDefaultDepartmentForCase(
     return 'judicial';
   }
 
-  // د) دایره اجتماعی: تهدید، توهین، تهمت، مزاحمت بانوان و کودکان، خانواده/نفقه/فرزند، مشاوره، مددکاری، کفالت و امور حمایتی
   if (
     [
       'CR-21',
@@ -444,24 +804,19 @@ export function inferDefaultDepartmentForCase(
       'SV-21',
       'SV-22',
       'SV-23',
-      'SV-34',
-      'SV-38',
     ].includes(code)
   ) {
     return 'social';
   }
 
-  // هـ) معاونت پیشگیری: حمل اثاثیه و احشام، چاه غیرمجاز، متوفی/بررسی محل، احراز نشانی، همکاری تخریب ساخت‌وساز
-  if (['SV-02', 'SV-03', 'SV-06', 'SV-07', 'SV-08', 'SV-09', 'SV-10'].includes(code)) {
+  if (['SV-02', 'SV-03', 'SV-06', 'SV-07', 'SV-08'].includes(code)) {
     return 'prevention';
   }
 
-  // و) دایره اداری و پشتیبانی: مفقودی غیرجرمی پلاک/مدارک/گوشی، ترخیص خودرو، تایید عکس، صدور گواهی و تاییدیه دبیرخانه‌ای
-  if (['SV-01', 'SV-05', 'SV-29', 'SV-30', 'SV-31', 'SV-32', 'SV-35'].includes(code)) {
+  if (['SV-01', 'SV-05', 'SV-29', 'SV-30', 'SV-31', 'SV-32', 'SV-35', 'SV-38'].includes(code)) {
     return 'admin_support';
   }
 
-  // ۲. تشخیص متنی برای پرونده‌های دستی فاقد کد (بررسی جرم و سرقت همیشه مقدم بر واژگان پلاک/مدارک است)
   if (
     text.includes('سرقت') ||
     text.includes('دزدی') ||
@@ -510,8 +865,6 @@ export function inferDefaultDepartmentForCase(
     text.includes('خانواده') ||
     text.includes('نفقه') ||
     text.includes('زندگی مشترک') ||
-    text.includes('مشاوره') ||
-    text.includes('مددکاری') ||
     text.includes('کودک') ||
     text.includes('کفالت') ||
     text.includes('صلح و سازش') ||
@@ -529,7 +882,6 @@ export function inferDefaultDepartmentForCase(
     text.includes('پلمب') ||
     text.includes('اماکن') ||
     text.includes('صنفی') ||
-    text.includes('ساخت‌وساز') ||
     text.includes('گشت')
   ) {
     return 'prevention';
@@ -539,9 +891,11 @@ export function inferDefaultDepartmentForCase(
     text.includes('مفقودی') ||
     text.includes('گم شدن') ||
     text.includes('تایید عکس') ||
-    text.includes('ترخیص خودرو') ||
+    text.includes('ترخیص') ||
+    text.includes('موتور') ||
     text.includes('پلاک') ||
-    text.includes('مدارک')
+    text.includes('مدارک') ||
+    text.includes('اشیای پیداشده')
   ) {
     return 'admin_support';
   }
@@ -555,14 +909,11 @@ export interface ReferralAiSummary {
   recommendedDepartmentId: StationDepartmentId;
   recommendedDepartmentTitle: string;
   recommendedHeadTitle: string;
+  recommendedClass: CaseClassificationType;
   reason: string;
   urgencyLabel: 'فوری' | 'عادی';
 }
 
-/**
- * تحلیل خلاصه پرونده برای افسر ارجاع
- * ارائه نکات کلیدی، موضوعات همراه و علت صلاحیت دایره بدون ورود به جزئیات پیوست‌های محرمانه
- */
 export function analyzeCaseForReferral(item: SepehrTrackedCase): ReferralAiSummary {
   const shouldRecompute =
     item.preliminaryStatus === 'pending_station' || Boolean(item.returnedToReferral);
@@ -572,6 +923,7 @@ export function analyzeCaseForReferral(item: SepehrTrackedCase): ReferralAiSumma
   const hay = `${item.title} ${item.note || ''}`;
 
   const isUrgent =
+    Boolean(item.is110Report) ||
     hay.includes('ضرب و جرح') ||
     hay.includes('حکم جلب') ||
     hay.includes('آتش') ||
@@ -583,58 +935,48 @@ export function analyzeCaseForReferral(item: SepehrTrackedCase): ReferralAiSumma
   if (code) {
     clues.push(`کد موضوع پرونده: ${code}${item.relatedCaseTitles?.length ? ` (همراه با ${item.relatedCaseTitles.join('، ')})` : ''}`);
   }
+  if (item.is110Report && item.case110NewsCode) {
+    clues.push(`گزارش فوریتی ۱۱۰ · کد خبر: ${item.case110NewsCode}`);
+  }
   if (item.vehicleSmartInfo?.plateText) {
-    clues.push(`وسیله نقلیه ثبت‌شده: ${item.vehicleSmartInfo.brandModel} — پلاک ${item.vehicleSmartInfo.plateText}`);
+    clues.push(`وسیله نقلیه: ${item.vehicleSmartInfo.brandModel} — پلاک ${item.vehicleSmartInfo.plateText}`);
   }
   if (item.certificates && item.certificates.length > 0) {
     clues.push(`گواهی درخواستی: ${item.certificates.map((c) => c.title).join('، ')}`);
   }
-  clues.push(
-    item.source === 'manual'
-      ? 'نحوه ثبت: ثبت دبیرخانه / حضوری کلانتری'
-      : 'نحوه ثبت: خوداظهاری شهروند در سامانه سپهر'
-  );
 
   let reason = '';
   switch (deptId) {
     case 'judicial':
       reason =
-        'با توجه به ماهیت مالی/حقوقی، اجرای حکم، جعل/کلاهبرداری یا نیاز به پیگیری در مراجع قضایی، رسیدگی در صلاحیت دایره خدمات قضایی ارزیابی می‌شود.';
-      clues.push('شاخص تخصصی: مرتبط با امور قضایی و محاکم');
+        'با توجه به ماهیت مالی/حقوقی، اجرای حکم یا نیاز به پیگیری قضایی و ارسال به دادسرا، رسیدگی در صلاحیت دایره خدمات قضایی و معاونت قضایی ارزیابی می‌شود.';
       break;
     case 'intelligence':
       reason =
-        'با توجه به ماهیت ارتباطی، مخابراتی، پیامکی یا فضای مجازی (فتا)، پرونده متناسب با شرح وظایف معاونت اطلاعات تشخیص داده می‌شود.';
-      clues.push('شاخص تخصصی: مخابراتی / سایبری / فضای مجازی');
+        'با توجه به ماهیت مخابراتی، پیامکی یا فضای مجازی (فتا)، پرونده متناسب با شرح وظایف معاونت اطلاعات تشخیص داده می‌شود.';
       break;
     case 'prevention':
       reason =
-        'درخواست در زمره خدمات پیشگیرانه انتظامی، مجوز حمل اثاثیه/بار یا پایش اماکن و محدوده استحفاظی بوده و به معاونت پیشگیری مرتبط است.';
-      clues.push('شاخص تخصصی: خدمات پیشگیرانه و انتظامی کلانتری');
+        'درخواست در زمره خدمات پیشگیرانه انتظامی، مجوز حمل اثاثیه یا پایش اماکن است و به معاونت پیشگیری مرتبط است.';
       break;
     case 'social':
       reason =
-        'پرونده دارای ماهیت خانوادگی، اختلاف محلی، صلح و سازش یا موضوعات مددکاری است و متناسب با وظایف دایره اجتماعی است.';
-      clues.push('شاخص تخصصی: امور اجتماعی، خانواده و صلح و سازش');
+        'پرونده دارای ماهیت خانوادگی، اختلاف محلی، صلح و سازش یا امور حمایتی بوده و در حیطه دایره اجتماعی است.';
       break;
     case 'admin_support':
       reason =
-        'موضوع درخواست مربوط به امور ثبتی غیرجرمی، مفقودی مدارک/تک‌پلاک، ترخیص عادی یا تایید عکس بوده و در حیطه دایره اداری و پشتیبانی است.';
-      clues.push('شاخص تخصصی: امور دبیرخانه و گواهی‌های غیرجرمی');
+        'موضوع درخواست مربوط به امور ثبتی غیرجرمی، مفقودی مدارک/تک‌پلاک، اشیای پیداشده، ترخیص خودرو/موتور یا تایید عکس است.';
       break;
     case 'investigation':
     default:
       reason =
-        'با توجه به وقوع جرم (سرقت، سرقت نافرجام، ضرب و جرح، نزاع یا تخریب اموال) و نیاز به تحقیقات میدانی، بررسی صحنه و کشف جرم، پرونده در صلاحیت دایره تجسس است.';
-      clues.push('شاخص تخصصی: کشف جرم، تحقیق میدانی و سرقت/خسارت');
+        'با توجه به وقوع جرم، نیاز به تحقیقات میدانی، کشف جرم یا پیگیری گزارش ۱۱۰ و پزشکی قانونی، پرونده در صلاحیت دایره تجسس و افسر تحقیق است.';
       break;
   }
 
   const rawNote = (item.note || item.stageLabel || '').trim();
   const conciseSummary = `پرونده «${item.title}» در محدوده ${item.station} ثبت شده است.${
-    rawNote
-      ? ` شرح اولیه: ${rawNote}`
-      : ' مندرجات اولیه آماده بررسی خلاصه و تعیین دایره مسئول است.'
+    rawNote ? ` شرح اولیه: ${rawNote}` : ''
   }`;
 
   return {
@@ -643,6 +985,7 @@ export function analyzeCaseForReferral(item: SepehrTrackedCase): ReferralAiSumma
     recommendedDepartmentId: dept.id,
     recommendedDepartmentTitle: dept.title,
     recommendedHeadTitle: dept.headTitle,
+    recommendedClass: suggestCaseClassification(item),
     reason,
     urgencyLabel: isUrgent ? 'فوری' : 'عادی',
   };
@@ -650,59 +993,132 @@ export function analyzeCaseForReferral(item: SepehrTrackedCase): ReferralAiSumma
 
 /**
  * دسته‌بندی پرونده در سبدهای سه‌گانه «پرونده‌های من»:
- * جدید | مشاهده‌شده | مرجوع‌شده
- * بر اساس نقش فعال (افسر ارجاع یا رئیس یکی از دوایر ۶گانه)
+ * جدید | در دست اقدام | مختومه
  */
 export function classifyCaseInboxStatus(
   item: SepehrTrackedCase,
-  session: OfficerSession
+  session: OfficerSession,
+  adminSettings: StationAdminSettings = DEFAULT_ADMIN_SETTINGS
 ): OfficerInboxTab | null {
   if (session.role === 'citizen') return null;
 
   const viewedList = item.viewedByRoles || [];
+  const isClosed = item.status === 'closed' || item.status === 'withdrawn';
+  const bothBossesAbsent = !adminSettings.chiefPresent && !adminSettings.deputyPresent;
+  const fallbackRole = adminSettings.fallbackIntakeRole;
 
-  // ۱) افسر ارجاع کلانتری
-  if (session.role === 'referral_officer') {
-    if (item.preliminaryStatus === 'returned_to_citizen' || item.returnedToReferral) {
-      return 'returned';
-    }
+  // ۱) رئیس کلانتری (ادمین کل)، جانشین و افسر نگهبان همه‌کاره: دسترسی به تمام پرونده‌های کلانتری
+  if (
+    session.role === 'station_chief' ||
+    session.role === 'deputy_chief' ||
+    (session.role === 'duty_officer' && adminSettings.dutyOfficerActsForAll)
+  ) {
+    if (isClosed) return 'closed';
     if (
-      item.status === 'active' &&
       item.preliminaryStatus === 'pending_station' &&
+      !viewedList.includes(session.role)
+    ) {
+      return 'new';
+    }
+    return 'in_progress';
+  }
+
+  // ۲) افسر نگهبان در حالت عادی (در نبود اختیار همه‌کاره)
+  if (session.role === 'duty_officer') {
+    const isFallbackForDuty = bothBossesAbsent && fallbackRole === 'duty_officer';
+    const assignedToDuty = item.assignedOfficerRole === 'duty_officer';
+    if (!isFallbackForDuty && !assignedToDuty) return null;
+    if (isClosed) return 'closed';
+    if (!viewedList.includes('duty_officer')) return 'new';
+    return 'in_progress';
+  }
+
+  // ۳) افسر ۱۱۰ کلانتری: مشاهده گزارش‌های ۱۱۰ ثبت‌شده
+  if (session.role === 'officer_110') {
+    if (!item.is110Report && item.assignedOfficerRole !== 'officer_110') return null;
+    if (isClosed) return 'closed';
+    if (!viewedList.includes('officer_110')) return 'new';
+    return 'in_progress';
+  }
+
+  // ۴) افسر ارجاع کلانتری
+  if (session.role === 'referral_officer') {
+    const canSee =
+      item.assignedOfficerRole === 'referral_officer' ||
+      Boolean(item.is110Report) ||
+      Boolean(item.returnedToReferral) ||
+      item.preliminaryStatus === 'approved' ||
+      (item.preliminaryStatus === 'pending_station' &&
+        bothBossesAbsent &&
+        fallbackRole === 'referral_officer');
+
+    if (!canSee) return null;
+    if (isClosed) return 'closed';
+    if (
+      (item.assignedOfficerRole === 'referral_officer' ||
+        item.returnedToReferral ||
+        (item.is110Report && item.preliminaryStatus === 'pending_station')) &&
       !viewedList.includes('referral_officer')
     ) {
       return 'new';
     }
-    return 'viewed';
+    return 'in_progress';
   }
 
-  // ۲) رؤسای دوایر ۶گانه و معاونین
+  // ۵) افسر تحقیق کلانتری
+  if (session.role === 'investigation_officer') {
+    const canSee =
+      item.assignedOfficerRole === 'investigation_officer' ||
+      (item.preliminaryStatus !== 'pending_station' &&
+        (item.assignedDepartmentId || inferDefaultDepartmentForCase(item)) === 'investigation') ||
+      (bothBossesAbsent && fallbackRole === 'investigation_officer');
+
+    if (!canSee) return null;
+    if (isClosed) return 'closed';
+    if (
+      !viewedList.includes('investigation_officer') &&
+      (item.assignedOfficerRole === 'investigation_officer' ||
+        item.forensicStage === 'citizen_uploaded_cert')
+    ) {
+      return 'new';
+    }
+    return 'in_progress';
+  }
+
+  // ۶) معاون قضایی کلانتری
+  if (session.role === 'deputy_judicial') {
+    const dept = item.assignedDepartmentId || inferDefaultDepartmentForCase(item);
+    const canSee =
+      item.assignedOfficerRole === 'deputy_judicial' ||
+      (item.preliminaryStatus !== 'pending_station' && dept === 'judicial') ||
+      item.forensicStage === 'citizen_uploaded_cert' ||
+      item.forensicStage === 'sent_to_prosecutor';
+
+    if (!canSee) return null;
+    if (isClosed) return 'closed';
+    if (!viewedList.includes('deputy_judicial')) return 'new';
+    return 'in_progress';
+  }
+
+  // ۷) رؤسای دوایر ۶گانه
   const myDeptId = getDepartmentIdFromRole(session.role);
   if (!myDeptId) return null;
 
-  // پرونده‌ای که هنوز تایید اولیه و ارجاع نشده در کارتابل دوایر دیده نمی‌شود
-  if (item.preliminaryStatus === 'pending_station') {
+  const isFallbackForRole = bothBossesAbsent && fallbackRole === session.role;
+  if (item.preliminaryStatus === 'pending_station' && !isFallbackForRole && item.assignedOfficerRole !== session.role) {
     return null;
   }
 
-  const assignedDept =
-    item.assignedDepartmentId || inferDefaultDepartmentForCase(item);
-
-  if (assignedDept !== myDeptId) {
+  const assignedDept = item.assignedDepartmentId || inferDefaultDepartmentForCase(item);
+  if (assignedDept !== myDeptId && !isFallbackForRole && item.assignedOfficerRole !== session.role) {
     return null;
   }
 
-  if (item.preliminaryStatus === 'returned_to_citizen' || item.returnedToReferral) {
-    return 'returned';
-  }
+  if (isClosed) return 'closed';
 
-  if (
-    item.status === 'active' &&
-    item.preliminaryStatus === 'approved' &&
-    !viewedList.includes(session.role)
-  ) {
+  if (item.status === 'active' && !viewedList.includes(session.role)) {
     return 'new';
   }
 
-  return 'viewed';
+  return 'in_progress';
 }

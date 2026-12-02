@@ -191,6 +191,9 @@ export interface CaseBeneficiary {
   verified: boolean;
   facePhotoDataUrl?: string;
   facePhotoName?: string;
+  faceVideoDataUrl?: string;
+  faceVideoName?: string;
+  faceVideoReadPrompt?: string;
 }
 
 export interface FilledDetailSection {
@@ -282,15 +285,53 @@ export type StationDepartmentId =
   | 'admin_support'
   | 'investigation';
 
+export type CaseClassificationType = 'class_21' | 'class_7' | 'specialized_police';
+
 export type UserRole =
   | 'citizen'
+  | 'station_chief'
+  | 'deputy_chief'
+  | 'deputy_judicial'
+  | 'duty_officer'
   | 'referral_officer'
+  | 'officer_110'
+  | 'investigation_officer'
   | 'dept_judicial'
   | 'dept_prevention'
   | 'dept_intelligence'
   | 'dept_social'
   | 'dept_admin_support'
   | 'dept_investigation';
+
+export interface StationAdminSettings {
+  chiefPresent: boolean;
+  deputyPresent: boolean;
+  fallbackIntakeRole: Exclude<UserRole, 'citizen'>;
+  dutyOfficerActsForAll: boolean;
+  caseClassLabels: {
+    class_21: string;
+    class_7: string;
+    specialized_police: string;
+  };
+  newsSectionTitles: {
+    normal: string;
+    important: string;
+  };
+}
+
+export interface StationNewsItem {
+  id: string;
+  kind: 'normal' | 'important';
+  title: string;
+  summary: string;
+  location?: string;
+  reportedBy: string;
+  createdAt: string;
+  status: 'new_chief' | 'referred_judicial' | 'archived';
+  referredToJudicialAt?: string;
+  referredBy?: string;
+  judicialNote?: string;
+}
 
 export interface OfficerSession {
   nationalId: string;
@@ -387,6 +428,23 @@ export interface SepehrTrackedCase {
   targetReferralUnit?: string;
   assignedDepartmentId?: StationDepartmentId;
   assignedDepartmentLabel?: string;
+  assignedOfficerRole?: Exclude<UserRole, 'citizen'>;
+  assignedInvestigatorName?: string;
+  caseClass?: CaseClassificationType;
+  is110Report?: boolean;
+  case110NewsCode?: string;
+  sms110SentAt?: string;
+  forensicStage?: 'none' | 'code_sms_sent' | 'citizen_uploaded_cert' | 'sent_to_prosecutor';
+  forensicCertFileName?: string;
+  forensicUploadedAt?: string;
+  prosecutorSentAt?: string;
+  subjectMismatchReturn?: {
+    reason: string;
+    suggestedCaseCode?: string;
+    suggestedCaseTitle?: string;
+    returnedBy: string;
+    returnedAt: string;
+  };
   referredByName?: string;
   referredAt?: string;
   referralNote?: string;

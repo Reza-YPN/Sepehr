@@ -96,7 +96,7 @@ export const POLICE_INQUIRY_TOOLS: PoliceInquiryToolDef[] = [
     inputPlaceholder: 'مثلاً: ۱۴۰۵۱۰۲۳۹۸۴۱۲',
     sampleInputs: [
       { label: 'شماره دستور نمونه', value: '۱۴۰۵۱۰۲۳۹۸۴۱۲' },
-      { label: 'کد پیگیری سپهر', value: 'SPR-۱۴۰۵-۴۲۱۵۹۰' },
+      { label: 'کلاسه پرونده سپهر', value: 'SAW-421590-14050824' },
     ],
     autoFillFromCase: (item) => item.judicialDirectiveNumber || item.trackingCode || '',
   },
@@ -205,10 +205,10 @@ export const POLICE_INQUIRY_TOOLS: PoliceInquiryToolDef[] = [
     title: 'استعلام مجوز حمل اثاثیه و تردد بار',
     systemName: 'سامانه نظارت بر جابه‌جایی بار و اثاثیه',
     description: 'بررسی اعتبار مجوز الکترونیکی حمل اثاثیه بین کلانتری مبدأ و مقصد',
-    inputLabel: 'کد پیگیری یا پلاک خودروی باربری',
-    inputPlaceholder: 'مثلاً: SPR-۱۴۰۵-۳۹۸۴۰۱',
+    inputLabel: 'شماره کلاسه یا پلاک خودروی باربری',
+    inputPlaceholder: 'مثلاً: SHT-426810-14050825',
     sampleInputs: [
-      { label: 'کد مجوز حمل نمونه', value: 'SPR-۱۴۰۵-۳۹۸۴۰۱' },
+      { label: 'کلاسه مجوز حمل نمونه', value: 'SHT-426810-14050825' },
       { label: 'پلاک باربری نمونه', value: '۱۲ ع ۴۴۵ | ایران ۲۲' },
     ],
     autoFillFromCase: (item) => item.trackingCode || '',

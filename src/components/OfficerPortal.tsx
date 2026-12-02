@@ -17,31 +17,44 @@ import {
   Eye,
   FileCheck2,
   FileText,
+  Flame,
   FolderOpen,
   Gavel,
   HeartHandshake,
   Home,
   Lock,
+  Newspaper,
+  PhoneCall,
   Printer,
   RotateCcw,
+  Scale,
   Search,
   Send,
+  Settings2,
   ShieldAlert,
   ShieldCheck,
   Smartphone,
   Sparkles,
+  Stethoscope,
   UserCheck,
   Users,
+  Video,
   X,
 } from 'lucide-react';
 import {
   CaseCertificateRecord,
+  CaseClassificationType,
   OfficerSession,
   SepehrTrackedCase,
+  StationAdminSettings,
   StationDepartmentId,
+  StationNewsItem,
+  UserRole,
 } from '../types/sepehr';
 import type { SepehrUiMode } from '../App';
+import { SEPEHR_CASES } from '../data/sepehrCatalog';
 import {
+  DEFAULT_ADMIN_SETTINGS,
   OFFICER_PRESET_PROFILES,
   OfficerInboxTab,
   STATION_DEPARTMENTS,
@@ -50,6 +63,7 @@ import {
   getDepartmentDef,
   getOfficerPermissions,
   getRoleDisplayLabel,
+  suggestCaseClassification,
 } from '../utils/officerAccess';
 import {
   POLICE_INQUIRY_TOOLS,
@@ -59,6 +73,7 @@ import {
 import { toPersianDigits } from '../utils/validators';
 import { SystemDateTimeBadge } from './SystemDateTimeBadge';
 import { sortCasesNewestFirst } from '../utils/caseStageLabels';
+import { getCaseDossierPrefixInfo } from '../utils/caseDossierCode';
 import { CasePrintSheet } from './CasePrintSheet';
 import { CertificatePrintSheet } from './CertificatePrintSheet';
 import { OfficerGuidePanel } from './OfficerGuidePanel';
@@ -78,7 +93,34 @@ interface OfficerPortalProps {
   onSwitchToCitizen: () => void;
   onBackToHome: () => void;
   cases: SepehrTrackedCase[];
+  adminSettings: StationAdminSettings;
+  onUpdateAdminSettings: (next: StationAdminSettings) => void;
+  stationNews: StationNewsItem[];
+  onAddStationNews: (payload: {
+    kind: 'normal' | 'important';
+    title: string;
+    summary: string;
+    location?: string;
+  }) => void;
+  onReferNewsToJudicial: (newsId: string, judicialNote?: string) => void;
   onReferToDepartment: (id: string, deptId: StationDepartmentId, referralNote?: string) => void;
+  onSetCaseClassification: (id: string, caseClass: CaseClassificationType) => void;
+  onAssignToInvestigator: (id: string, note?: string) => void;
+  onCreate110Report: (payload: {
+    citizenName: string;
+    nationalId: string;
+    mobile: string;
+    title: string;
+    location: string;
+    description: string;
+  }) => SepehrTrackedCase;
+  onSendToProsecutor: (id: string, note?: string) => void;
+  onRemandSubjectMismatch: (
+    id: string,
+    suggestedCaseCode: string,
+    suggestedCaseTitle: string,
+    reason: string
+  ) => void;
   onMarkCaseViewed: (id: string, roleKey: string) => void;
   onReturnToReferral: (id: string, reason: string) => void;
   onReturnQuestion: (id: string, questionText: string) => void;
@@ -93,7 +135,7 @@ interface OfficerPortalProps {
   onSelectedCaseChange?: (trackedCase: SepehrTrackedCase | null) => void;
 }
 
-type OfficerPortalView = 'home' | 'my_cases' | 'inquiries' | 'guide';
+type OfficerPortalView = 'home' | 'my_cases' | 'news' | 'admin' | 'inquiries' | 'guide';
 type ModernPopupKey =
   | null
   | 'role_picker'
@@ -234,7 +276,17 @@ export const OfficerPortal: React.FC<OfficerPortalProps> = ({
   onSwitchToCitizen,
   onBackToHome,
   cases,
+  adminSettings,
+  onUpdateAdminSettings,
+  stationNews,
+  onAddStationNews,
+  onReferNewsToJudicial,
   onReferToDepartment,
+  onSetCaseClassification,
+  onAssignToInvestigator,
+  onCreate110Report,
+  onSendToProsecutor,
+  onRemandSubjectMismatch,
   onMarkCaseViewed,
   onReturnToReferral,
   onReturnQuestion,
@@ -245,7 +297,10 @@ export const OfficerPortal: React.FC<OfficerPortalProps> = ({
   onSelectedCaseChange,
 }) => {
   const isSimple = uiMode === 'simple';
-  const permissions = useMemo(() => getOfficerPermissions(session), [session]);
+  const permissions = useMemo(
+    () => getOfficerPermissions(session, adminSettings),
+    [session, adminSettings]
+  );
 
   const [portalView, setPortalView] = useState<OfficerPortalView>('home');
   const [inboxTab, setInboxTab] = useState<OfficerInboxTab>('new');
@@ -269,13 +324,13 @@ export const OfficerPortal: React.FC<OfficerPortalProps> = ({
     nationalId?: string;
   } | null>(null);
 
-  // Referral Officer state (NEVER pre-selected by system on new/returned cases — human officer picks!)
+  // Referral Officer state
   const [selectedDeptId, setSelectedDeptId] = useState<StationDepartmentId | null>(null);
   const [referralNoteInput, setReferralNoteInput] = useState('');
   const [showReturnCitizenBox, setShowReturnCitizenBox] = useState(false);
   const [returnCitizenText, setReturnCitizenText] = useState('');
 
-  // Department Head inline action state (for Classic mode)
+  // Department Head / Investigator inline action state
   const [deptActionPanel, setDeptActionPanel] = useState<
     null | 'note' | 'return_referral' | 'return_citizen' | 'workflow' | 'close'
   >(null);
@@ -286,6 +341,30 @@ export const OfficerPortal: React.FC<OfficerPortalProps> = ({
   const [workflowDirectiveInput, setWorkflowDirectiveInput] = useState('');
   const [workflowNoteInput, setWorkflowNoteInput] = useState('');
   const [feedbackToast, setFeedbackToast] = useState<string | null>(null);
+
+  // Wrong-subject remand state (available across officer roles repeatedly)
+  const [showMismatchForm, setShowMismatchForm] = useState(false);
+  const [mismatchCaseCode, setMismatchCaseCode] = useState('CR-03');
+  const [mismatchReason, setMismatchReason] = useState('');
+
+  // 110 Prosecutor send note
+  const [prosecutorNoteInput, setProsecutorNoteInput] = useState('');
+
+  // 110 System Report Modal state
+  const [show110Modal, setShow110Modal] = useState(false);
+  const [r110Name, setR110Name] = useState('');
+  const [r110Nid, setR110Nid] = useState('');
+  const [r110Mobile, setR110Mobile] = useState('');
+  const [r110Title, setR110Title] = useState('درگیری و ضرب و جرح در معبر عمومی');
+  const [r110Location, setR110Location] = useState('');
+  const [r110Desc, setR110Desc] = useState('');
+
+  // Station News creation form
+  const [newNewsKind, setNewNewsKind] = useState<'normal' | 'important'>('important');
+  const [newNewsTitle, setNewNewsTitle] = useState('');
+  const [newNewsLocation, setNewNewsLocation] = useState('');
+  const [newNewsSummary, setNewNewsSummary] = useState('');
+  const [newsJudicialNotes, setNewsJudicialNotes] = useState<Record<string, string>>({});
 
   // Police Inquiries Hub & Contextual Department Inquiries
   const [inquiryDeptFilter, setInquiryDeptFilter] = useState<StationDepartmentId | 'all'>(
@@ -345,27 +424,27 @@ export const OfficerPortal: React.FC<OfficerPortalProps> = ({
     return ordered
       .map((item) => ({
         item,
-        bucket: classifyCaseInboxStatus(item, session),
+        bucket: classifyCaseInboxStatus(item, session, adminSettings),
       }))
       .filter(
         (entry): entry is { item: SepehrTrackedCase; bucket: OfficerInboxTab } =>
           entry.bucket !== null
       );
-  }, [cases, session]);
+  }, [cases, session, adminSettings]);
 
   const bucketCounts = useMemo(() => {
     let newCount = 0;
-    let viewedCount = 0;
-    let returnedCount = 0;
+    let inProgressCount = 0;
+    let closedCount = 0;
     for (const entry of roleCases) {
       if (entry.bucket === 'new') newCount += 1;
-      else if (entry.bucket === 'viewed') viewedCount += 1;
-      else if (entry.bucket === 'returned') returnedCount += 1;
+      else if (entry.bucket === 'in_progress') inProgressCount += 1;
+      else if (entry.bucket === 'closed') closedCount += 1;
     }
     return {
       new: newCount,
-      viewed: viewedCount,
-      returned: returnedCount,
+      in_progress: inProgressCount,
+      closed: closedCount,
       total: roleCases.length,
     };
   }, [roleCases]);
@@ -382,13 +461,14 @@ export const OfficerPortal: React.FC<OfficerPortalProps> = ({
           item.title.toLowerCase().includes(q) ||
           item.trackingCode.toLowerCase().includes(q) ||
           item.station.toLowerCase().includes(q) ||
+          (item.case110NewsCode || '').toLowerCase().includes(q) ||
           (item.submitter?.fullName || '').toLowerCase().includes(q)
         );
       })
       .map((e) => e.item);
   }, [roleCases, inboxTab, pinnedNewCaseId, searchQuery]);
 
-  // In Classic mode, only auto-select first item on viewed/returned tabs (never auto-consume 'new' items unread)
+  // In Classic mode, only auto-select first item on in_progress/closed tabs
   useEffect(() => {
     if (!isSimple && portalView === 'my_cases' && inboxTab !== 'new') {
       if (!selectedCaseId && filteredList.length > 0) {
@@ -402,9 +482,10 @@ export const OfficerPortal: React.FC<OfficerPortalProps> = ({
     [cases, selectedCaseId]
   );
 
-  // Sync department picker when switching selected case:
-  // If already formally referred (approved and not returned), reflect existing department; otherwise null so the officer picks explicitly!
   useEffect(() => {
+    setShowMismatchForm(false);
+    setMismatchReason('');
+    setProsecutorNoteInput('');
     if (selectedCase && permissions.isReferralOfficer) {
       const alreadyReferred =
         selectedCase.preliminaryStatus === 'approved' &&
@@ -425,14 +506,15 @@ export const OfficerPortal: React.FC<OfficerPortalProps> = ({
 
   const notifyToast = (msg: string) => {
     setFeedbackToast(msg);
-    setTimeout(() => setFeedbackToast((curr) => (curr === msg ? null : curr)), 4000);
+    setTimeout(() => setFeedbackToast((curr) => (curr === msg ? null : curr)), 4500);
   };
 
   const handleOpenCase = (item: SepehrTrackedCase) => {
-    const currentBucket = classifyCaseInboxStatus(item, session);
+    const currentBucket = classifyCaseInboxStatus(item, session, adminSettings);
     setSelectedCaseId(item.id);
     setDeptActionPanel(null);
     setShowReturnCitizenBox(false);
+    setShowMismatchForm(false);
     setModernPopup(null);
     if (currentBucket === 'new') {
       setPinnedNewCaseId(item.id);
@@ -448,6 +530,7 @@ export const OfficerPortal: React.FC<OfficerPortalProps> = ({
     setSelectedCaseId(null);
     setDeptActionPanel(null);
     setShowReturnCitizenBox(false);
+    setShowMismatchForm(false);
     setModernPopup(null);
   };
 
@@ -502,7 +585,7 @@ export const OfficerPortal: React.FC<OfficerPortalProps> = ({
       setPortalView('home');
       return;
     }
-    if (portalView === 'guide') {
+    if (portalView === 'guide' || portalView === 'news' || portalView === 'admin') {
       setPortalView('home');
       return;
     }
@@ -517,9 +600,51 @@ export const OfficerPortal: React.FC<OfficerPortalProps> = ({
     setReferralNoteInput('');
     setPinnedNewCaseId(null);
     setModernPopup(null);
-    if (isSimple || inboxTab === 'new' || inboxTab === 'returned') {
+    if (isSimple || inboxTab === 'new') {
       setSelectedCaseId(null);
     }
+  };
+
+  const handleSubmitAssignInvestigator = () => {
+    if (!selectedCase) return;
+    onAssignToInvestigator(selectedCase.id, referralNoteInput);
+    notifyToast('پرونده با موفقیت جهت تحقیقات میدانی و پیگیری به افسر تحقیق کلانتری ارجاع گردید.');
+    setReferralNoteInput('');
+    setPinnedNewCaseId(null);
+    setModernPopup(null);
+    if (isSimple || inboxTab === 'new') {
+      setSelectedCaseId(null);
+    }
+  };
+
+  const handleSubmitCreate110 = (e: React.FormEvent) => {
+    e.preventDefault();
+    const created = onCreate110Report({
+      citizenName: r110Name || 'شهروند متقاضی ۱۱٠',
+      nationalId: r110Nid || '0081234567',
+      mobile: r110Mobile || '۰۹۹۳۴۸۳۰۳۱۷',
+      title: r110Title,
+      location: r110Location || 'محدوده استحفاظی کلانتری ۱۲۶',
+      description: r110Desc || 'گزارش فوریتی ثبت‌شده توسط افسر ۱۱۰ کلانتری و ارسال‌شده به افسر ارجاع.',
+    });
+    notifyToast(
+      `شکایت ۱۱٠ با کد خبر ${created.case110NewsCode} ثبت، به شاکی پیامک و به کارتابل افسر ارجاع فرستاده شد.`
+    );
+    setShow110Modal(false);
+    setR110Name('');
+    setR110Nid('');
+    setR110Mobile('');
+    setR110Location('');
+    setR110Desc('');
+  };
+
+  const handleSubmitRemandMismatch = (item: SepehrTrackedCase) => {
+    const targetCaseDef = SEPEHR_CASES.find((c) => c.code === mismatchCaseCode);
+    const suggestedTitle = targetCaseDef?.shortTitle || 'سرقت لوازم و داخل خودرو';
+    onRemandSubjectMismatch(item.id, mismatchCaseCode, suggestedTitle, mismatchReason);
+    notifyToast(`پرونده با پیشنهاد موضوع «${suggestedTitle}» به شهروند مرجوع شد.`);
+    setShowMismatchForm(false);
+    setMismatchReason('');
   };
 
   const handleSubmitReferralReturnCitizen = () => {
@@ -532,7 +657,7 @@ export const OfficerPortal: React.FC<OfficerPortalProps> = ({
     setShowReturnCitizenBox(false);
     setModernPopup(null);
     setPinnedNewCaseId(null);
-    if (isSimple || inboxTab !== 'returned') {
+    if (isSimple) {
       setSelectedCaseId(null);
     }
   };
@@ -558,7 +683,7 @@ export const OfficerPortal: React.FC<OfficerPortalProps> = ({
     setDeptReturnCitizenInput('');
     setDeptActionPanel(null);
     setModernPopup(null);
-    if (isSimple || inboxTab !== 'returned') {
+    if (isSimple) {
       setSelectedCaseId(null);
     }
   };
@@ -599,7 +724,7 @@ export const OfficerPortal: React.FC<OfficerPortalProps> = ({
     const summary =
       closeSummaryInput.trim() || 'رسیدگی تخصصی در دایره تکمیل و پرونده مختومه گردید.';
     onCloseCase(selectedCase.id, summary);
-    notifyToast('پرونده با ثبت نتیجه نهایی در کارتابل دایره مختومه گردید.');
+    notifyToast('پرونده با ثبت نتیجه نهایی در کارتابل مأمور مختومه گردید.');
     setCloseSummaryInput('');
     setDeptActionPanel(null);
     setModernPopup(null);
@@ -611,25 +736,32 @@ export const OfficerPortal: React.FC<OfficerPortalProps> = ({
     const isSelected = selectedCaseId === item.id;
     const spec = getCaseIconSpec(item);
     const assignedDept = getDepartmentDef(item.assignedDepartmentId);
-    const bucket = classifyCaseInboxStatus(item, session);
+    const bucket = classifyCaseInboxStatus(item, session, adminSettings);
+    const activeClass = item.caseClass || suggestCaseClassification(item);
 
     const statusBadgeCls =
       item.returnedToReferral || item.preliminaryStatus === 'returned_to_citizen'
         ? 'border-rose-200 bg-rose-50 text-rose-700'
         : item.preliminaryStatus === 'pending_station'
         ? 'border-amber-200 bg-amber-50 text-amber-800'
-        : item.status === 'closed' || bucket === 'viewed'
+        : item.status === 'closed' || item.status === 'withdrawn' || bucket === 'closed'
         ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
         : 'border-sky-200 bg-sky-50 text-sky-700';
 
-    const statusText = item.returnedToReferral
+    const statusText = item.subjectMismatchReturn
+      ? 'مرجوع بابت موضوع اشتباه'
+      : item.returnedToReferral
       ? 'عودت از دایره جهت اصلاح مسیر ارجاع'
       : item.preliminaryStatus === 'returned_to_citizen'
       ? 'مرجوع به شاکی (نقص اطلاعات)'
       : item.preliminaryStatus === 'pending_station'
-      ? 'در انتظار توزیع و انتخاب دایره'
+      ? item.is110Report
+        ? `گزارش ۱۱٠ (${item.case110NewsCode || ''}) · در انتظار ارجاع`
+        : 'در انتظار بررسی و ارجاع'
       : item.status === 'closed'
       ? 'مختومه و بایگانی‌شده'
+      : item.assignedOfficerRole === 'investigation_officer'
+      ? 'ارجاع‌شده به افسر تحقیق'
       : assignedDept
       ? `ارجاع‌شده به ${assignedDept.title}`
       : item.stageLabel;
@@ -662,21 +794,306 @@ export const OfficerPortal: React.FC<OfficerPortalProps> = ({
           </div>
 
           <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] font-medium text-slate-500">
-            <span className="tabular-nums font-bold text-slate-700">{item.trackingCode}</span>
+            <span dir="ltr" className="tabular-nums font-mono font-bold text-slate-800">
+              {item.trackingCode}
+            </span>
             <span>·</span>
             <span>{item.station}</span>
             <span>·</span>
             <span className="tabular-nums">{item.createdAt}</span>
           </div>
 
-          <div className="mt-1.5 flex items-center justify-between gap-2 text-[10.5px]">
-            <span className={`inline-flex items-center rounded-lg border px-2 py-0.5 font-bold ${statusBadgeCls}`}>
-              {statusText}
-            </span>
+          <div className="mt-1.5 flex flex-wrap items-center justify-between gap-1.5 text-[10.5px]">
+            <div className="flex flex-wrap items-center gap-1">
+              <span className={`inline-flex items-center rounded-lg border px-2 py-0.5 font-bold ${statusBadgeCls}`}>
+                {statusText}
+              </span>
+              <span className="inline-flex items-center rounded-lg border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] font-bold text-slate-600">
+                {activeClass === 'class_21'
+                  ? '۲۱ کلاسه'
+                  : activeClass === 'class_7'
+                  ? '۷ کلاسه'
+                  : 'پلیس تخصصی'}
+              </span>
+              {item.is110Report && (
+                <span className="inline-flex items-center rounded-lg border border-rose-200 bg-rose-50 px-1.5 py-0.5 text-[10px] font-extrabold text-rose-700">
+                  ۱۱۰
+                </span>
+              )}
+            </div>
             {isSimple && <ChevronLeft className="h-4 w-4 shrink-0 text-slate-400" />}
           </div>
         </div>
       </button>
+    );
+  };
+
+  // === بخش مشترک: نمایش فیلم کوتاه احراز هویت (همراه با جمله قرائت‌شده) ===
+  const renderVideoVerificationBlock = (item: SepehrTrackedCase) => {
+    const b = item.beneficiary;
+    if (!b || (!b.faceVideoDataUrl && !b.facePhotoDataUrl)) return null;
+    return (
+      <div className="mt-3 rounded-xl border border-indigo-200 bg-indigo-50/55 p-3 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 font-extrabold text-indigo-950">
+            <Video className="h-4 w-4 text-indigo-600" />
+            <span>فیلم کوتاه احراز هویت متقاضی و متن قرائت‌شده</span>
+          </div>
+          {b.faceVideoName && (
+            <span className="rounded-lg bg-white px-2 py-0.5 text-[10.5px] font-bold text-indigo-700">
+              {b.faceVideoName}
+            </span>
+          )}
+        </div>
+        {b.faceVideoReadPrompt && (
+          <div className="mt-2 rounded-lg border border-indigo-200/70 bg-white px-3 py-2 text-[11px] text-slate-700">
+            <span className="font-extrabold text-indigo-900">متن خوانده‌شده در ویدئو: </span>
+            «{b.faceVideoReadPrompt}»
+          </div>
+        )}
+        {b.faceVideoDataUrl && (
+          <video
+            controls
+            playsInline
+            src={b.faceVideoDataUrl}
+            className="mt-2 max-h-52 w-full rounded-xl border border-slate-200 bg-slate-900"
+          />
+        )}
+      </div>
+    );
+  };
+
+  // === بخش مشترک: ۳ نوع کلاسه‌بندی کلانتری (قابل ویرایش در تنظیمات ادمین) ===
+  const renderClassificationCard = (item: SepehrTrackedCase) => {
+    const suggested = suggestCaseClassification(item);
+    const currentClass = item.caseClass || suggested;
+    const options: Array<{ id: CaseClassificationType; badge: string; hint: string }> = [
+      {
+        id: 'class_21',
+        badge: 'بایگانی مستقیم کلانتری',
+        hint: 'گزارش ثبت و مستقیم در کلانتری بایگانی می‌شود.',
+      },
+      {
+        id: 'class_7',
+        badge: 'حل داخلی کلانتری',
+        hint: 'نمونه: سرقت لوازم خودرو، سرقت دوچرخه و موارد کلانتری.',
+      },
+      {
+        id: 'specialized_police',
+        badge: 'ارجاع مستقیم پلیس تخصصی',
+        hint: 'نمونه: سرقت منزل، قتل، آگاهی و پلیس فتا.',
+      },
+    ];
+    return (
+      <div className="rounded-2xl border border-slate-200 bg-white p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-xs font-extrabold text-slate-900 sm:text-sm">
+              کلاسه‌بندی سه‌گانه پرونده کلانتری
+            </h3>
+            <p className="mt-0.5 text-[11px] text-slate-500">
+              عناوین این ۳ دسته از بخش «تنظیمات ادمین کل» قابل ویرایش است.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[10.5px] font-bold text-indigo-800">
+              <span>کلاسه موضوع:</span>
+              <span dir="ltr" className="font-mono font-extrabold">
+                {getCaseDossierPrefixInfo(item.caseTypeCode, item.title).fullPrefix}
+              </span>
+              <span className="text-[10px] font-semibold text-indigo-600">
+                ({getCaseDossierPrefixInfo(item.caseTypeCode, item.title).enName})
+              </span>
+            </span>
+            <span className="rounded-lg bg-blue-50 px-2 py-0.5 text-[10.5px] font-bold text-blue-700">
+              پیشنهاد سامانه: {adminSettings.caseClassLabels[suggested]}
+            </span>
+          </div>
+        </div>
+
+        <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-3">
+          {options.map((opt) => {
+            const active = currentClass === opt.id;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => {
+                  onSetCaseClassification(item.id, opt.id);
+                  notifyToast(`کلاسه‌بندی پرونده به «${adminSettings.caseClassLabels[opt.id]}» تغییر یافت.`);
+                }}
+                className={`rounded-xl border p-2.5 text-right transition ${
+                  active
+                    ? 'border-[#1D5BF0] bg-blue-50/80 ring-1 ring-[#1D5BF0]'
+                    : 'border-slate-200 bg-slate-50/50 hover:border-blue-300'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-1">
+                  <span className="text-[11px] font-extrabold text-slate-900">
+                    {adminSettings.caseClassLabels[opt.id]}
+                  </span>
+                  {active && <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[#1D5BF0]" />}
+                </div>
+                <div className="mt-1 text-[10px] font-semibold text-blue-700">{opt.badge}</div>
+                <div className="mt-0.5 text-[10px] leading-relaxed text-slate-500">{opt.hint}</div>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    );
+  };
+
+  // === بخش مشترک: گردش کار شکایت ۱۱٠ (کد خبر -> پزشکی قانونی -> ارسال به دادسرا) ===
+  const render110ForensicProsecutorBox = (item: SepehrTrackedCase) => {
+    if (!item.is110Report && !item.case110NewsCode) return null;
+    const stage = item.forensicStage || 'code_sms_sent';
+    return (
+      <div className="space-y-3 rounded-2xl border border-purple-200 bg-purple-50/50 p-4 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 font-extrabold text-purple-950">
+            <Stethoscope className="h-4.5 w-4.5 text-purple-700" />
+            <span>پرونده فوریتی ۱۱۰ · پیگیری پزشکی قانونی و ارسال به دادسرا</span>
+          </div>
+          {item.case110NewsCode && (
+            <span className="tabular-nums rounded-lg border border-purple-300 bg-white px-2.5 py-1 text-[11px] font-extrabold text-purple-900">
+              کد خبر: {item.case110NewsCode}
+            </span>
+          )}
+        </div>
+
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+          <div className="rounded-xl border border-purple-200/80 bg-white px-3 py-2">
+            <div className="text-[10.5px] text-slate-500">۱. پیامک کد خبر به شاکی</div>
+            <div className="tabular-nums mt-0.5 font-bold text-emerald-700">
+              ارسال‌شده ({item.sms110SentAt || item.createdAt})
+            </div>
+          </div>
+          <div className="rounded-xl border border-purple-200/80 bg-white px-3 py-2">
+            <div className="text-[10.5px] text-slate-500">۲. گواهی پزشکی قانونی</div>
+            <div className="mt-0.5 font-bold text-slate-900">
+              {item.forensicCertFileName
+                ? `بارگذاری‌شده (${item.forensicCertFileName})`
+                : 'در انتظار مراجعه و بارگذاری شهروند'}
+            </div>
+          </div>
+          <div className="rounded-xl border border-purple-200/80 bg-white px-3 py-2">
+            <div className="text-[10.5px] text-slate-500">۳. وضعیت دادسرا</div>
+            <div className="mt-0.5 font-bold text-indigo-800">
+              {stage === 'sent_to_prosecutor'
+                ? `ارسال به دادسرا (${item.prosecutorSentAt || 'انجام شد'})`
+                : 'آماده ارسال پس از گواهی'}
+            </div>
+          </div>
+        </div>
+
+        {permissions.canSendToProsecutor && stage !== 'sent_to_prosecutor' && (
+          <div className="flex flex-col gap-2 rounded-xl border border-purple-200 bg-white p-3 sm:flex-row">
+            <input
+              type="text"
+              value={prosecutorNoteInput}
+              onChange={(e) => setProsecutorNoteInput(e.target.value)}
+              placeholder="شرح نامه و پیوست پزشکی قانونی جهت دادسرا (اختیاری)..."
+              className="h-10 flex-1 rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs text-slate-900 focus:border-purple-600 focus:bg-white focus:outline-none"
+            />
+            <button
+              type="button"
+              onClick={() => {
+                onSendToProsecutor(item.id, prosecutorNoteInput);
+                setProsecutorNoteInput('');
+                notifyToast('پرونده به همراه گواهی پزشکی قانونی به دادسرا ارسال شد.');
+              }}
+              className="inline-flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-xl bg-purple-700 px-4 text-xs font-extrabold text-white transition hover:bg-purple-800 whitespace-nowrap"
+            >
+              <Scale className="h-4 w-4" />
+              <span>ارسال پرونده به دادسرا</span>
+            </button>
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  // === بخش مشترک: مرجوع مکرر پرونده به دلیل انتخاب موضوع اشتباه ===
+  const renderSubjectMismatchPanel = (item: SepehrTrackedCase) => {
+    if (!permissions.canRemandSubjectMismatch || item.status === 'closed') return null;
+    return (
+      <div className="rounded-2xl border border-amber-200 bg-amber-50/55 p-4 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <div className="font-extrabold text-amber-950">
+              مرجوع بابت موضوع اشتباه پرونده (مثلاً ثبت سرقت خودرو به جای سرقت داخل خودرو)
+            </div>
+            <p className="mt-0.5 text-[11px] text-amber-900/80">
+              مأمور می‌تواند پرونده را به دفعات جهت اصلاح موضوع به کارتابل شهروند برگرداند.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setShowMismatchForm((v) => !v)}
+            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-amber-300 bg-white px-3 text-[11px] font-extrabold text-amber-900 hover:bg-amber-100 whitespace-nowrap"
+          >
+            <RotateCcw className="h-3.5 w-3.5" />
+            <span>{showMismatchForm ? 'بستن فرم' : 'مرجوع بابت موضوع اشتباه'}</span>
+          </button>
+        </div>
+
+        {item.subjectMismatchReturn && (
+          <div className="mt-2.5 rounded-xl border border-rose-200 bg-white px-3 py-2 text-[11px] text-rose-900">
+            <strong>آخرین مرجوع موضوع اشتباه:</strong> پیشنهاد «{item.subjectMismatchReturn.suggestedCaseTitle}» — {item.subjectMismatchReturn.reason}
+          </div>
+        )}
+
+        {showMismatchForm && (
+          <div className="mt-3 space-y-2.5 rounded-xl border border-amber-200 bg-white p-3">
+            <div>
+              <label className="mb-1 block text-[11px] font-bold text-slate-700">
+                موضوع صحیح پیشنهادی به شهروند:
+              </label>
+              <select
+                value={mismatchCaseCode}
+                onChange={(e) => setMismatchCaseCode(e.target.value)}
+                className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-bold text-slate-900 focus:border-amber-500 focus:outline-none"
+              >
+                {SEPEHR_CASES.map((c) => (
+                  <option key={c.code} value={c.code}>
+                    {c.code} — {c.shortTitle}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="mb-1 block text-[11px] font-bold text-slate-700">
+                توضیح علت مرجوع:
+              </label>
+              <textarea
+                rows={2}
+                value={mismatchReason}
+                onChange={(e) => setMismatchReason(e.target.value)}
+                placeholder="مثلاً: با توجه به شرح شما سرقت لوازم داخل خودرو رخ داده نه سرقت کل خودرو؛ لطفاً موضوع را به CR-03 تغییر دهید."
+                className="w-full rounded-xl border border-slate-200 bg-slate-50 p-2.5 text-xs focus:border-amber-500 focus:bg-white focus:outline-none"
+              />
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setShowMismatchForm(false)}
+                className="min-h-[36px] rounded-xl border border-slate-200 bg-white px-3 text-xs font-bold text-slate-600"
+              >
+                انصراف
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSubmitRemandMismatch(item)}
+                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl bg-amber-600 px-4 text-xs font-extrabold text-white hover:bg-amber-700"
+              >
+                <Send className="h-3.5 w-3.5" />
+                <span>ثبت مرجوع به شهروند</span>
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
     );
   };
 
@@ -745,8 +1162,11 @@ export const OfficerPortal: React.FC<OfficerPortalProps> = ({
                   {item.title}
                 </h2>
                 <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-500">
-                  <span className="tabular-nums font-bold text-slate-800">
-                    کد: {item.trackingCode}
+                  <span className="tabular-nums inline-flex items-center gap-1 font-bold text-slate-800">
+                    <span>کلاسه:</span>
+                    <span dir="ltr" className="font-mono text-blue-900">
+                      {item.trackingCode}
+                    </span>
                   </span>
                   <span>·</span>
                   <span>{item.station}</span>
@@ -1029,14 +1449,19 @@ export const OfficerPortal: React.FC<OfficerPortalProps> = ({
               </div>
             );
           })()}
+
+          {renderVideoVerificationBlock(item)}
         </div>
 
-        {/* Citizen's Prior Complaints & Cases from Sakha (Referral Officer Only — Excluded from Official Letters) */}
+        {/* Citizen's Prior Complaints & Cases from Sakha (Confidential — Excluded from Official Letters) */}
         <SakhaPriorComplaintsBox
           currentCase={item}
           allCases={cases}
-          viewerRoleLabel="افسر ارجاع کلانتری"
+          viewerRoleLabel={roleBadgeTitle}
         />
+
+        {renderClassificationCard(item)}
+        {render110ForensicProsecutorBox(item)}
 
         {/* Helper Summary Card (Purely Advisory, Zero AI branding, No Auto-Pick) */}
         <div className="rounded-2xl border border-blue-200 bg-gradient-to-l from-blue-50/90 via-indigo-50/35 to-white p-4 sm:p-5">
@@ -1124,6 +1549,15 @@ export const OfficerPortal: React.FC<OfficerPortalProps> = ({
 
               <button
                 type="button"
+                onClick={handleSubmitAssignInvestigator}
+                className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl border border-indigo-300 bg-indigo-50 px-3.5 text-xs font-extrabold text-indigo-900 transition hover:bg-indigo-100"
+              >
+                <UserCheck className="h-4 w-4" />
+                <span>ارجاع مستقیم به افسر تحقیق کلانتری</span>
+              </button>
+
+              <button
+                type="button"
                 onClick={() => setModernPopup('referral_return_citizen')}
                 className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3.5 text-xs font-bold text-amber-900 transition hover:bg-amber-100"
               >
@@ -1137,15 +1571,15 @@ export const OfficerPortal: React.FC<OfficerPortalProps> = ({
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h3 className="text-xs font-extrabold text-slate-900 sm:text-sm">
-                  تعیین دایره ذی‌ربط و ثبت اولیه ارجاع
+                  تعیین دایره ذی‌ربط، افسر تحقیق و ثبت اولیه ارجاع
                 </h3>
                 <p className="mt-0.5 text-[11px] text-slate-500">
-                  یکی از دوایر و معاونت‌های شش‌گانه کلانتری را انتخاب و ثبت اولیه را تایید فرمایید تا پرونده در کارتابل رئیس همان دایره قرار گیرد.
+                  پرونده را به رؤسای دوایر شش‌گانه یا مستقیماً به افسر تحقیق کلانتری ارجاع نمایید.
                 </p>
               </div>
               {isAlreadyReferred && referredDept && (
                 <span className="text-xs font-extrabold text-emerald-700">
-                  ✓ ارجاع‌شده به {referredDept.headTitle}
+                  ✓ ارجاع‌شده به {item.assignedOfficerRole === 'investigation_officer' ? 'افسر تحقیق کلانتری' : referredDept.headTitle}
                 </span>
               )}
             </div>
@@ -1155,18 +1589,18 @@ export const OfficerPortal: React.FC<OfficerPortalProps> = ({
             <div className="mt-4 space-y-3">
               <div>
                 <label className="mb-1 block text-xs font-bold text-slate-700">
-                  دستور و یادداشت ارجاع به رئیس دایره (اختیاری)
+                  دستور و یادداشت ارجاع (اختیاری)
                 </label>
                 <input
                   type="text"
                   value={referralNoteInput}
                   onChange={(e) => setReferralNoteInput(e.target.value)}
-                  placeholder="مثلاً: با سلام؛ حسب موضوع مطروحه، جهت بررسی تخصصی و اقدام مقتضی به دایره محترم ارجاع می‌گردد."
+                  placeholder="مثلاً: با سلام؛ حسب موضوع مطروحه، جهت بررسی تخصصی و اقدام مقتضی ارجاع می‌گردد."
                   className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#1D5BF0] focus:bg-white focus:outline-none"
                 />
               </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-2.5 pt-1">
+              <div className="flex flex-wrap items-center gap-2 pt-1">
                 <button
                   type="button"
                   onClick={handleSubmitReferral}
@@ -1182,6 +1616,17 @@ export const OfficerPortal: React.FC<OfficerPortalProps> = ({
                       : `ثبت اولیه و ابلاغ ارجاع به ${chosenDept.headTitle}`}
                   </span>
                 </button>
+
+                {permissions.canAssignInvestigator && (
+                  <button
+                    type="button"
+                    onClick={handleSubmitAssignInvestigator}
+                    className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-indigo-300 bg-indigo-50 px-3.5 text-xs font-extrabold text-indigo-900 transition hover:bg-indigo-100 whitespace-nowrap"
+                  >
+                    <UserCheck className="h-4 w-4" />
+                    <span>ارجاع به افسر تحقیق</span>
+                  </button>
+                )}
 
                 <button
                   type="button"
@@ -1227,6 +1672,8 @@ export const OfficerPortal: React.FC<OfficerPortalProps> = ({
             </div>
           </div>
         )}
+
+        {renderSubjectMismatchPanel(item)}
       </div>
     );
   };
@@ -1271,8 +1718,11 @@ export const OfficerPortal: React.FC<OfficerPortalProps> = ({
                   {item.title}
                 </h2>
                 <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-500">
-                  <span className="tabular-nums font-bold text-slate-800">
-                    کد: {item.trackingCode}
+                  <span className="tabular-nums inline-flex items-center gap-1 font-bold text-slate-800">
+                    <span>کلاسه:</span>
+                    <span dir="ltr" className="font-mono text-blue-900">
+                      {item.trackingCode}
+                    </span>
                   </span>
                   <span>·</span>
                   <span>{item.station}</span>
@@ -1554,14 +2004,20 @@ export const OfficerPortal: React.FC<OfficerPortalProps> = ({
               ))}
             </div>
           )}
+
+          {renderVideoVerificationBlock(item)}
         </div>
 
-        {/* Citizen's Prior Complaints & Cases from Sakha (Department Head View — Excluded from Official Letters) */}
+        {/* Citizen's Prior Complaints & Cases from Sakha (Officer View — Excluded from Official Letters) */}
         <SakhaPriorComplaintsBox
           currentCase={item}
           allCases={cases}
-          viewerRoleLabel={activeDept?.headTitle || 'رئیس دایره کلانتری'}
+          viewerRoleLabel={activeDept?.headTitle || roleBadgeTitle}
         />
+
+        {renderClassificationCard(item)}
+        {render110ForensicProsecutorBox(item)}
+        {renderSubjectMismatchPanel(item)}
 
         {/* Contextual Police Inquiries Linked to Active Department & Case */}
         {(() => {
@@ -2266,9 +2722,9 @@ export const OfficerPortal: React.FC<OfficerPortalProps> = ({
                   >
                     {inboxTab === 'new'
                       ? 'جدید'
-                      : inboxTab === 'viewed'
-                      ? 'مشاهده‌شده'
-                      : 'مرجوع‌شده'}
+                      : inboxTab === 'in_progress'
+                      ? 'در دست اقدام'
+                      : 'مختومه'}
                   </button>
                   {selectedCase && (
                     <>
@@ -2279,6 +2735,18 @@ export const OfficerPortal: React.FC<OfficerPortalProps> = ({
                     </>
                   )}
                 </>
+              )}
+
+              {portalView === 'news' && (
+                <span className="rounded-lg bg-blue-50 px-2 py-1 font-extrabold text-blue-800">
+                  بخش اخبار کلانتری
+                </span>
+              )}
+
+              {portalView === 'admin' && (
+                <span className="rounded-lg bg-blue-50 px-2 py-1 font-extrabold text-blue-800">
+                  تنظیمات ادمین کل (رئیس کلانتری)
+                </span>
               )}
 
               {portalView === 'inquiries' && (
@@ -2316,9 +2784,9 @@ export const OfficerPortal: React.FC<OfficerPortalProps> = ({
           </nav>
         )}
 
-        {/* VIEW 1: LANDING HOME (RESPONSIVE DESKTOP VS MOBILE + LIGHT PASTEL STATUS CARDS) */}
+        {/* VIEW 1: LANDING HOME */}
         {portalView === 'home' && (
-          <div className="mx-auto max-w-md space-y-4 pt-3 md:max-w-lg md:pt-5">
+          <div className="mx-auto max-w-lg space-y-3.5 pt-3 md:pt-5">
             {/* Role Identity Banner */}
             <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-slate-200/90 bg-white px-3.5 py-2.5 md:px-4">
               <div className="flex items-center gap-2.5">
@@ -2335,11 +2803,29 @@ export const OfficerPortal: React.FC<OfficerPortalProps> = ({
                 </div>
               </div>
               <span className="rounded-lg border border-amber-200/80 bg-amber-50/80 px-2 py-0.5 text-[10.5px] font-bold text-amber-800">
-                {permissions.isReferralOfficer
-                  ? 'واحد توزیع و ارجاع'
-                  : 'کارتابل تخصصی دایره'}
+                {permissions.scopeBadgeLabel}
               </span>
             </div>
+
+            {/* Absence Delegation or Duty Officer Acting-All Alert Banner */}
+            {((!adminSettings.chiefPresent && !adminSettings.deputyPresent) ||
+              permissions.isActingForAll) && (
+              <div className="rounded-2xl border border-amber-200 bg-amber-50/85 px-3.5 py-2.5 text-[11.5px] text-amber-950">
+                {!adminSettings.chiefPresent && !adminSettings.deputyPresent && (
+                  <div>
+                    <strong>وضعیت غیاب فرماندهی فعال است: </strong>
+                    در نبود رئیس کلانتری و جانشین، پرونده‌های ورودی مستقیماً به کارتابل «
+                    {getRoleDisplayLabel(adminSettings.fallbackIntakeRole)}» ارسال می‌شوند.
+                  </div>
+                )}
+                {permissions.isActingForAll && (
+                  <div className="mt-0.5">
+                    <strong>اختیار همه‌کاره افسر نگهبان فعال است: </strong>
+                    شما در نبود سایر مأموران کلانتری به جای تمام رده‌ها دسترسی کامل ارجاع و اقدام دارید.
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* Main Primary Card: پرونده‌های من */}
             <div className="overflow-hidden rounded-3xl border border-slate-200/90 bg-white p-5 shadow-xs md:rounded-2xl md:p-5">
@@ -2348,7 +2834,6 @@ export const OfficerPortal: React.FC<OfficerPortalProps> = ({
                 onClick={() => handleOpenMyCases('new')}
                 className="group flex w-full flex-col items-center text-center focus:outline-none"
               >
-                {/* Layered Icon (larger on mobile touch, crisp compact on desktop) */}
                 <div className="relative flex h-14 w-14 items-center justify-center transition-transform duration-150 group-hover:scale-105 md:h-11 md:w-11">
                   <span className="absolute -top-1 -right-1 h-14 w-14 -rotate-12 rounded-2xl bg-sky-100 md:h-11 md:w-11 md:rounded-xl" />
                   <div className="relative flex h-12 w-12 items-center justify-center rounded-2xl bg-gradient-to-br from-[#1D5BF0] to-[#2563EB] text-white shadow-sm md:h-10 md:w-10 md:rounded-xl">
@@ -2360,13 +2845,11 @@ export const OfficerPortal: React.FC<OfficerPortalProps> = ({
                   پرونده‌های من
                 </h1>
                 <p className="mt-1 max-w-sm text-[11px] leading-relaxed text-slate-500">
-                  {permissions.isReferralOfficer
-                    ? 'مشاهده خلاصه پرونده‌های ورودی از سپهر و توزیع به رؤسای دوایر و معاونت‌های شش‌گانه'
-                    : 'بررسی پرونده‌های جدید، مشاهده‌شده و مرجوع‌شده ارجاعی به این دایره'}
+                  {permissions.scopeSummary}
                 </p>
               </button>
 
-              {/* Light Pastel Status Tiles (Click directly into matching inbox tab) */}
+              {/* 3 Pastel Status Tiles: جدید | در دست اقدام | مختومه */}
               <div className="mt-4 grid grid-cols-3 gap-2 md:mt-3.5">
                 <button
                   type="button"
@@ -2384,30 +2867,30 @@ export const OfficerPortal: React.FC<OfficerPortalProps> = ({
 
                 <button
                   type="button"
-                  onClick={() => handleOpenMyCases('viewed')}
-                  className="flex flex-col items-center rounded-2xl border border-emerald-200/80 bg-emerald-50/75 px-2 py-2.5 text-center transition hover:border-emerald-300 hover:bg-emerald-100/70 md:rounded-xl md:py-2"
+                  onClick={() => handleOpenMyCases('in_progress')}
+                  className="flex flex-col items-center rounded-2xl border border-amber-200/80 bg-amber-50/75 px-2 py-2.5 text-center transition hover:border-amber-300 hover:bg-amber-100/70 md:rounded-xl md:py-2"
                 >
-                  <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-emerald-100 text-emerald-700 md:h-7 md:w-7 md:rounded-lg">
+                  <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-amber-100 text-amber-700 md:h-7 md:w-7 md:rounded-lg">
                     <Eye className="h-4 w-4 md:h-3.5 md:w-3.5" />
                   </div>
-                  <div className="tabular-nums mt-1.5 text-base font-extrabold text-emerald-800 md:text-sm">
-                    {toPersianDigits(bucketCounts.viewed)}
+                  <div className="tabular-nums mt-1.5 text-base font-extrabold text-amber-800 md:text-sm">
+                    {toPersianDigits(bucketCounts.in_progress)}
                   </div>
-                  <div className="text-[11px] font-bold text-emerald-900">مشاهده‌شده</div>
+                  <div className="text-[11px] font-bold text-amber-900">در دست اقدام</div>
                 </button>
 
                 <button
                   type="button"
-                  onClick={() => handleOpenMyCases('returned')}
-                  className="flex flex-col items-center rounded-2xl border border-rose-200/80 bg-rose-50/75 px-2 py-2.5 text-center transition hover:border-rose-300 hover:bg-rose-100/70 md:rounded-xl md:py-2"
+                  onClick={() => handleOpenMyCases('closed')}
+                  className="flex flex-col items-center rounded-2xl border border-emerald-200/80 bg-emerald-50/75 px-2 py-2.5 text-center transition hover:border-emerald-300 hover:bg-emerald-100/70 md:rounded-xl md:py-2"
                 >
-                  <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-rose-100 text-rose-700 md:h-7 md:w-7 md:rounded-lg">
-                    <RotateCcw className="h-4 w-4 md:h-3.5 md:w-3.5" />
+                  <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-emerald-100 text-emerald-700 md:h-7 md:w-7 md:rounded-lg">
+                    <CheckCircle2 className="h-4 w-4 md:h-3.5 md:w-3.5" />
                   </div>
-                  <div className="tabular-nums mt-1.5 text-base font-extrabold text-rose-800 md:text-sm">
-                    {toPersianDigits(bucketCounts.returned)}
+                  <div className="tabular-nums mt-1.5 text-base font-extrabold text-emerald-800 md:text-sm">
+                    {toPersianDigits(bucketCounts.closed)}
                   </div>
-                  <div className="text-[11px] font-bold text-rose-900">مرجوع‌شده</div>
+                  <div className="text-[11px] font-bold text-emerald-900">مختومه</div>
                 </button>
               </div>
 
@@ -2420,6 +2903,86 @@ export const OfficerPortal: React.FC<OfficerPortalProps> = ({
                 <ChevronLeft className="h-4 w-4" />
               </button>
             </div>
+
+            {/* 110 System Report Action Card */}
+            {permissions.canCreate110Report && (
+              <button
+                type="button"
+                onClick={() => setShow110Modal(true)}
+                className="flex w-full items-center justify-between gap-3 rounded-2xl border border-rose-200 bg-rose-50/60 p-4 text-right transition hover:border-rose-300 hover:bg-rose-50"
+              >
+                <div className="flex items-center gap-3">
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-rose-600 text-white">
+                    <PhoneCall className="h-5 w-5" />
+                  </div>
+                  <div>
+                    <div className="text-xs font-extrabold text-rose-950 sm:text-sm">
+                      ثبت سیستمی شکایت و گزارش فوریتی ۱۱۰
+                    </div>
+                    <p className="mt-0.5 text-[11px] text-rose-800/85">
+                      تولید و پیامک «کد خبر» جهت مراجعه به پزشکی قانونی و ارسال مستقیم به افسر ارجاع
+                    </p>
+                  </div>
+                </div>
+                <ChevronLeft className="h-4 w-4 shrink-0 text-rose-500" />
+              </button>
+            )}
+
+            {/* Station News Card (Chief, Deputy, Judicial Deputy, 110 Officer, Acting Duty Officer) */}
+            {permissions.canAccessNews && (
+              <button
+                type="button"
+                onClick={() => setPortalView('news')}
+                className="flex w-full items-center justify-between gap-3 rounded-2xl border border-amber-200 bg-white p-4 text-right shadow-2xs transition hover:border-amber-300"
+              >
+                <div className="flex items-center gap-3">
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-100 text-amber-800">
+                    <Newspaper className="h-5 w-5" />
+                  </div>
+                  <div>
+                    <div className="flex items-center gap-2 text-xs font-extrabold text-slate-900 sm:text-sm">
+                      <span>بخش اخبار کلانتری (عادی و مهم)</span>
+                      {stationNews.filter((n) => n.kind === 'important' && n.status === 'new_chief').length > 0 && (
+                        <span className="tabular-nums rounded-md bg-rose-600 px-1.5 py-0.5 text-[10px] font-extrabold text-white">
+                          {toPersianDigits(
+                            stationNews.filter((n) => n.kind === 'important' && n.status === 'new_chief').length
+                          )}{' '}
+                          خبر مهم
+                        </span>
+                      )}
+                    </div>
+                    <p className="mt-0.5 text-[11px] text-slate-500">
+                      مشاهده اخبار عادی و حوادث مهم (آتش‌سوزی و...) و ارجاع مستقیم به معاون قضایی
+                    </p>
+                  </div>
+                </div>
+                <ChevronLeft className="h-4 w-4 shrink-0 text-slate-400" />
+              </button>
+            )}
+
+            {/* Chief / Deputy Super Admin Settings Card */}
+            {permissions.canAccessAdminPanel && (
+              <button
+                type="button"
+                onClick={() => setPortalView('admin')}
+                className="flex w-full items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 text-right shadow-2xs transition hover:border-blue-300"
+              >
+                <div className="flex items-center gap-3">
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-slate-900 text-white">
+                    <Settings2 className="h-5 w-5" />
+                  </div>
+                  <div>
+                    <div className="text-xs font-extrabold text-slate-900 sm:text-sm">
+                      تنظیمات ادمین کل، جانشینی غیاب و عناوین کلانتری
+                    </div>
+                    <p className="mt-0.5 text-[11px] text-slate-500">
+                      تعیین حضور رئیس/جانشین، اختیار همه‌کاره افسر نگهبان و ویرایش عناوین ۳ کلاسه‌بندی و اخبار
+                    </p>
+                  </div>
+                </div>
+                <ChevronLeft className="h-4 w-4 shrink-0 text-slate-400" />
+              </button>
+            )}
 
             {/* Secondary Primary Card: سامانه‌های استعلام پلیسی دوایر ۶گانه */}
             <div className="overflow-hidden rounded-3xl border border-slate-200/90 bg-white p-4 shadow-xs md:rounded-2xl">
@@ -2463,6 +3026,426 @@ export const OfficerPortal: React.FC<OfficerPortalProps> = ({
                 <ArrowRight className="h-4 w-4 text-slate-500" />
                 <span>بازگشت به صفحه اصلی پلیس من</span>
               </button>
+            </div>
+          </div>
+        )}
+
+        {/* VIEW 1B: STATION NEWS SECTION (اخبار عادی و اخبار مهم -> ارجاع به معاون قضایی) */}
+        {portalView === 'news' && (
+          <div className="mx-auto max-w-4xl space-y-4">
+            <div className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2.5">
+                  <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-amber-100 text-amber-800">
+                    <Newspaper className="h-5 w-5" />
+                  </div>
+                  <div>
+                    <h2 className="text-sm font-extrabold text-slate-900 sm:text-base">
+                      بخش اخبار و گزارش‌های کلانتری
+                    </h2>
+                    <p className="text-[11px] text-slate-500">
+                      اخبار مهم پس از رویت رئیس کلانتری به معاون قضایی کلانتری ارجاع می‌شوند.
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              {/* Quick Add News Form */}
+              <div className="mt-4 space-y-2.5 rounded-2xl border border-slate-200 bg-slate-50/70 p-3.5 text-xs">
+                <div className="font-extrabold text-slate-900">ثبت خبر یا گزارش جدید در کارتابل رئیس کلانتری</div>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                  <select
+                    value={newNewsKind}
+                    onChange={(e) => setNewNewsKind(e.target.value as 'normal' | 'important')}
+                    className="h-10 rounded-xl border border-slate-200 bg-white px-3 text-xs font-bold text-slate-900"
+                  >
+                    <option value="important">{adminSettings.newsSectionTitles.important}</option>
+                    <option value="normal">{adminSettings.newsSectionTitles.normal}</option>
+                  </select>
+                  <input
+                    type="text"
+                    value={newNewsTitle}
+                    onChange={(e) => setNewNewsTitle(e.target.value)}
+                    placeholder="عنوان خبر (مثلاً: آتش‌سوزی انبار...)..."
+                    className="h-10 rounded-xl border border-slate-200 bg-white px-3 text-xs sm:col-span-2"
+                  />
+                </div>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                  <input
+                    type="text"
+                    value={newNewsLocation}
+                    onChange={(e) => setNewNewsLocation(e.target.value)}
+                    placeholder="محل حادثه / محدوده (اختیاری)..."
+                    className="h-10 rounded-xl border border-slate-200 bg-white px-3 text-xs"
+                  />
+                  <input
+                    type="text"
+                    value={newNewsSummary}
+                    onChange={(e) => setNewNewsSummary(e.target.value)}
+                    placeholder="شرح کوتاه خبر جهت استحضار رئیس کلانتری..."
+                    className="h-10 rounded-xl border border-slate-200 bg-white px-3 text-xs sm:col-span-2"
+                  />
+                </div>
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    disabled={!newNewsTitle.trim()}
+                    onClick={() => {
+                      onAddStationNews({
+                        kind: newNewsKind,
+                        title: newNewsTitle,
+                        summary: newNewsSummary || newNewsTitle,
+                        location: newNewsLocation,
+                      });
+                      setNewNewsTitle('');
+                      setNewNewsLocation('');
+                      setNewNewsSummary('');
+                      notifyToast('خبر جدید با موفقیت در کارتابل کلانتری ثبت شد.');
+                    }}
+                    className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[#1D5BF0] px-4 text-xs font-extrabold text-white disabled:opacity-40"
+                  >
+                    <Send className="h-3.5 w-3.5" />
+                    <span>ثبت خبر کلانتری</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {/* 2 News Subsections: Important vs Normal */}
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+              {(['important', 'normal'] as const).map((kindKey) => {
+                const sectionItems = stationNews.filter((n) => n.kind === kindKey);
+                const isImportant = kindKey === 'important';
+                return (
+                  <div
+                    key={kindKey}
+                    className={`space-y-3 rounded-2xl border p-4 ${
+                      isImportant
+                        ? 'border-rose-200 bg-rose-50/40'
+                        : 'border-slate-200 bg-white'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2 border-b border-slate-200/70 pb-2.5">
+                      <div className="flex items-center gap-2">
+                        {isImportant ? (
+                          <Flame className="h-4.5 w-4.5 text-rose-600" />
+                        ) : (
+                          <Newspaper className="h-4.5 w-4.5 text-sky-700" />
+                        )}
+                        <h3 className="text-xs font-extrabold text-slate-900 sm:text-sm">
+                          {adminSettings.newsSectionTitles[kindKey]}
+                        </h3>
+                      </div>
+                      <span className="tabular-nums rounded-lg bg-white px-2 py-0.5 text-[11px] font-extrabold text-slate-700">
+                        {toPersianDigits(sectionItems.length)}
+                      </span>
+                    </div>
+
+                    {sectionItems.length === 0 ? (
+                      <div className="rounded-xl border border-dashed border-slate-200 bg-white p-5 text-center text-xs text-slate-400">
+                        خبری در این بخش ثبت نشده است.
+                      </div>
+                    ) : (
+                      sectionItems.map((n) => (
+                        <div
+                          key={n.id}
+                          className="space-y-2 rounded-xl border border-slate-200 bg-white p-3.5 text-xs"
+                        >
+                          <div className="flex flex-wrap items-start justify-between gap-2">
+                            <div className="font-extrabold text-slate-900">{n.title}</div>
+                            <span
+                              className={`rounded-md px-2 py-0.5 text-[10px] font-bold ${
+                                n.status === 'referred_judicial'
+                                  ? 'bg-purple-100 text-purple-800'
+                                  : 'bg-amber-100 text-amber-800'
+                              }`}
+                            >
+                              {n.status === 'referred_judicial'
+                                ? 'ارجاع‌شده به معاون قضایی'
+                                : 'در کارتابل رئیس کلانتری'}
+                            </span>
+                          </div>
+                          <p className="leading-relaxed text-slate-700">{n.summary}</p>
+                          <div className="flex flex-wrap items-center gap-x-2 text-[10.5px] text-slate-500">
+                            <span>گزارش: {n.reportedBy}</span>
+                            {n.location && (
+                              <>
+                                <span>·</span>
+                                <span>{n.location}</span>
+                              </>
+                            )}
+                            <span>·</span>
+                            <span className="tabular-nums">{n.createdAt}</span>
+                          </div>
+
+                          {n.status === 'referred_judicial' && n.judicialNote && (
+                            <div className="rounded-lg border border-purple-200 bg-purple-50/70 px-2.5 py-2 text-[11px] text-purple-950">
+                              <strong>دستور ارجاع به معاون قضایی: </strong>
+                              {n.judicialNote}
+                            </div>
+                          )}
+
+                          {isImportant &&
+                            n.status !== 'referred_judicial' &&
+                            permissions.canReferNewsToJudicial && (
+                              <div className="flex flex-col gap-1.5 pt-1 sm:flex-row">
+                                <input
+                                  type="text"
+                                  value={newsJudicialNotes[n.id] || ''}
+                                  onChange={(e) =>
+                                    setNewsJudicialNotes((prev) => ({
+                                      ...prev,
+                                      [n.id]: e.target.value,
+                                    }))
+                                  }
+                                  placeholder="دستور کوتاه برای معاون قضایی..."
+                                  className="h-9 flex-1 rounded-xl border border-purple-200 bg-slate-50 px-2.5 text-[11px]"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    onReferNewsToJudicial(n.id, newsJudicialNotes[n.id]);
+                                    notifyToast('خبر مهم به معاون قضایی کلانتری ارجاع شد.');
+                                  }}
+                                  className="inline-flex h-9 shrink-0 items-center justify-center gap-1 rounded-xl bg-purple-700 px-3 text-[11px] font-extrabold text-white hover:bg-purple-800 whitespace-nowrap"
+                                >
+                                  <Gavel className="h-3.5 w-3.5" />
+                                  <span>ارجاع به معاون قضایی</span>
+                                </button>
+                              </div>
+                            )}
+                        </div>
+                      ))
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* VIEW 1C: CHIEF SUPER ADMIN SETTINGS */}
+        {portalView === 'admin' && (
+          <div className="mx-auto max-w-3xl space-y-4">
+            <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-5">
+              <div className="flex items-center gap-2.5 border-b border-slate-100 pb-3">
+                <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-slate-900 text-white">
+                  <Settings2 className="h-5 w-5" />
+                </div>
+                <div>
+                  <h2 className="text-sm font-extrabold text-slate-900 sm:text-base">
+                    پنل ادمین کل سامانه کلانتری (مدیریت فرماندهی)
+                  </h2>
+                  <p className="text-[11px] text-slate-500">
+                    تمامی پرونده‌ها ابتدا در کارتابل رئیس کلانتری دریافت و توزیع می‌شوند؛ در غیاب رئیس و جانشین، مسیر جایگزین فعال می‌گردد.
+                  </p>
+                </div>
+              </div>
+
+              {/* Presence & Fallback Intake */}
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <label className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs">
+                  <div>
+                    <div className="font-extrabold text-slate-900">حضور رئیس کلانتری</div>
+                    <div className="text-[10.5px] text-slate-500">دریافت اولیه کلیه پرونده‌ها و اخبار</div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={adminSettings.chiefPresent}
+                    onChange={(e) =>
+                      onUpdateAdminSettings({ ...adminSettings, chiefPresent: e.target.checked })
+                    }
+                    className="h-5 w-5 accent-[#1D5BF0]"
+                  />
+                </label>
+
+                <label className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs">
+                  <div>
+                    <div className="font-extrabold text-slate-900">حضور جانشین رئیس کلانتری</div>
+                    <div className="text-[10.5px] text-slate-500">جانشینی فرماندهی در غیاب رئیس</div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={adminSettings.deputyPresent}
+                    onChange={(e) =>
+                      onUpdateAdminSettings({ ...adminSettings, deputyPresent: e.target.checked })
+                    }
+                    className="h-5 w-5 accent-[#1D5BF0]"
+                  />
+                </label>
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1.5 block text-xs font-extrabold text-slate-800">
+                    دریافت‌کننده مستقیم پرونده در نبود رئیس و جانشین:
+                  </label>
+                  <select
+                    value={adminSettings.fallbackIntakeRole}
+                    onChange={(e) =>
+                      onUpdateAdminSettings({
+                        ...adminSettings,
+                        fallbackIntakeRole: e.target.value as Exclude<UserRole, 'citizen'>,
+                      })
+                    }
+                    className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-bold text-slate-900"
+                  >
+                    <option value="duty_officer">افسر نگهبان کلانتری</option>
+                    <option value="referral_officer">افسر ارجاع کلانتری</option>
+                    <option value="deputy_judicial">معاون قضایی کلانتری</option>
+                    <option value="investigation_officer">افسر تحقیق کلانتری</option>
+                  </select>
+                </div>
+
+                <label className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-indigo-200 bg-indigo-50/60 p-3 text-xs">
+                  <div>
+                    <div className="font-extrabold text-indigo-950">
+                      افسر نگهبان همه‌کاره کلانتری
+                    </div>
+                    <div className="text-[10.5px] text-indigo-800/80">
+                      در نبود سایر مأمورین، جایگزین تمام نقش‌های کلانتری باشد
+                    </div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={adminSettings.dutyOfficerActsForAll}
+                    onChange={(e) =>
+                      onUpdateAdminSettings({
+                        ...adminSettings,
+                        dutyOfficerActsForAll: e.target.checked,
+                      })
+                    }
+                    className="h-5 w-5 accent-indigo-700"
+                  />
+                </label>
+              </div>
+
+              {/* Editable 3 Case Classifications */}
+              <div className="space-y-2.5 border-t border-slate-100 pt-4 text-xs">
+                <div className="font-extrabold text-slate-900">
+                  ویرایش عناوین کلاسه‌بندی سه‌گانه پرونده‌ها (قابل تغییر توسط رئیس کلانتری)
+                </div>
+                <div className="grid grid-cols-1 gap-2.5">
+                  <div>
+                    <label className="mb-1 block text-[11px] font-bold text-slate-600">
+                      نوع اول (۲۱ کلاسه — بایگانی مستقیم کلانتری):
+                    </label>
+                    <input
+                      type="text"
+                      value={adminSettings.caseClassLabels.class_21}
+                      onChange={(e) =>
+                        onUpdateAdminSettings({
+                          ...adminSettings,
+                          caseClassLabels: {
+                            ...adminSettings.caseClassLabels,
+                            class_21: e.target.value,
+                          },
+                        })
+                      }
+                      className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-bold text-slate-900"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[11px] font-bold text-slate-600">
+                      نوع دوم (۷ کلاسه — حل‌وفصل داخلی کلانتری):
+                    </label>
+                    <input
+                      type="text"
+                      value={adminSettings.caseClassLabels.class_7}
+                      onChange={(e) =>
+                        onUpdateAdminSettings({
+                          ...adminSettings,
+                          caseClassLabels: {
+                            ...adminSettings.caseClassLabels,
+                            class_7: e.target.value,
+                          },
+                        })
+                      }
+                      className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-bold text-slate-900"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[11px] font-bold text-slate-600">
+                      نوع سوم (ارجاع مستقیم به پلیس‌های تخصصی):
+                    </label>
+                    <input
+                      type="text"
+                      value={adminSettings.caseClassLabels.specialized_police}
+                      onChange={(e) =>
+                        onUpdateAdminSettings({
+                          ...adminSettings,
+                          caseClassLabels: {
+                            ...adminSettings.caseClassLabels,
+                            specialized_police: e.target.value,
+                          },
+                        })
+                      }
+                      className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-bold text-slate-900"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* Editable News Subsection Titles */}
+              <div className="space-y-2.5 border-t border-slate-100 pt-4 text-xs">
+                <div className="font-extrabold text-slate-900">
+                  ویرایش عناوین بخش اخبار کلانتری
+                </div>
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                  <div>
+                    <label className="mb-1 block text-[11px] font-bold text-slate-600">
+                      تیتر اخبار عادی:
+                    </label>
+                    <input
+                      type="text"
+                      value={adminSettings.newsSectionTitles.normal}
+                      onChange={(e) =>
+                        onUpdateAdminSettings({
+                          ...adminSettings,
+                          newsSectionTitles: {
+                            ...adminSettings.newsSectionTitles,
+                            normal: e.target.value,
+                          },
+                        })
+                      }
+                      className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-bold text-slate-900"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[11px] font-bold text-slate-600">
+                      تیتر اخبار مهم (ارجاعی به معاون قضایی):
+                    </label>
+                    <input
+                      type="text"
+                      value={adminSettings.newsSectionTitles.important}
+                      onChange={(e) =>
+                        onUpdateAdminSettings({
+                          ...adminSettings,
+                          newsSectionTitles: {
+                            ...adminSettings.newsSectionTitles,
+                            important: e.target.value,
+                          },
+                        })
+                      }
+                      className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-bold text-slate-900"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex justify-end border-t border-slate-100 pt-3">
+                <button
+                  type="button"
+                  onClick={() => {
+                    notifyToast('تنظیمات ادمین کل با موفقیت ذخیره و اعمال شد.');
+                    setPortalView('home');
+                  }}
+                  className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-[#1D5BF0] px-5 text-xs font-extrabold text-white hover:bg-[#174CD0]"
+                >
+                  <CheckCircle2 className="h-4 w-4" />
+                  <span>تایید و بازگشت</span>
+                </button>
+              </div>
             </div>
           </div>
         )}
@@ -2807,7 +3790,7 @@ export const OfficerPortal: React.FC<OfficerPortalProps> = ({
                   </div>
                 </div>
 
-                {/* 3 Light Pastel Status Tabs: جدید (آبی روشن) | مشاهده‌شده (سبز لایت) | مرجوع‌شده (رز لایت) */}
+                {/* 3 Light Pastel Status Tabs: جدید | در دست اقدام | مختومه */}
                 <div className="grid grid-cols-3 gap-2">
                   {(
                     [
@@ -2823,27 +3806,27 @@ export const OfficerPortal: React.FC<OfficerPortalProps> = ({
                         countCls: 'text-sky-700',
                       },
                       {
-                        id: 'viewed' as OfficerInboxTab,
-                        label: 'مشاهده‌شده',
-                        count: bucketCounts.viewed,
+                        id: 'in_progress' as OfficerInboxTab,
+                        label: 'در دست اقدام',
+                        count: bucketCounts.in_progress,
                         icon: <Eye className="h-3.5 w-3.5" />,
                         activeCls:
-                          'border-emerald-300 bg-emerald-50 text-emerald-900 ring-1 ring-emerald-200',
+                          'border-amber-300 bg-amber-50 text-amber-900 ring-1 ring-amber-200',
+                        inactiveCls:
+                          'border-amber-100 bg-amber-50/40 text-slate-700 hover:border-amber-200 hover:bg-amber-50/80',
+                        iconBoxCls: 'bg-amber-100 text-amber-700',
+                        countCls: 'text-amber-700',
+                      },
+                      {
+                        id: 'closed' as OfficerInboxTab,
+                        label: 'مختومه',
+                        count: bucketCounts.closed,
+                        icon: <CheckCircle2 className="h-3.5 w-3.5" />,
+                        activeCls: 'border-emerald-300 bg-emerald-50 text-emerald-900 ring-1 ring-emerald-200',
                         inactiveCls:
                           'border-emerald-100 bg-emerald-50/40 text-slate-700 hover:border-emerald-200 hover:bg-emerald-50/80',
                         iconBoxCls: 'bg-emerald-100 text-emerald-700',
                         countCls: 'text-emerald-700',
-                      },
-                      {
-                        id: 'returned' as OfficerInboxTab,
-                        label: 'مرجوع‌شده',
-                        count: bucketCounts.returned,
-                        icon: <RotateCcw className="h-3.5 w-3.5" />,
-                        activeCls: 'border-rose-300 bg-rose-50 text-rose-900 ring-1 ring-rose-200',
-                        inactiveCls:
-                          'border-rose-100 bg-rose-50/40 text-slate-700 hover:border-rose-200 hover:bg-rose-50/80',
-                        iconBoxCls: 'bg-rose-100 text-rose-700',
-                        countCls: 'text-rose-700',
                       },
                     ] as const
                   ).map((tab) => {
@@ -2882,9 +3865,9 @@ export const OfficerPortal: React.FC<OfficerPortalProps> = ({
                       پرونده‌ای در بخش «
                       {inboxTab === 'new'
                         ? 'جدید'
-                        : inboxTab === 'viewed'
-                        ? 'مشاهده‌شده'
-                        : 'مرجوع‌شده'}
+                        : inboxTab === 'in_progress'
+                        ? 'در دست اقدام'
+                        : 'مختومه'}
                       » وجود ندارد.
                     </div>
                   ) : (
@@ -3360,6 +4343,134 @@ export const OfficerPortal: React.FC<OfficerPortalProps> = ({
                 className="mx-auto max-h-[65vh] w-full rounded-xl border border-slate-200 bg-white object-contain"
               />
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* 110 System Report Creation Modal (Sends SMS News Code & Routes to Referral Officer) */}
+      {show110Modal && (
+        <div
+          dir="rtl"
+          onClick={() => setShow110Modal(false)}
+          className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/60 p-0 backdrop-blur-xs sm:items-center sm:p-4"
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="ثبت سیستمی شکایت و گزارش فوریتی ۱۱۰"
+            onClick={(e) => e.stopPropagation()}
+            className="sepehr-modal-pop w-full max-w-lg overflow-hidden rounded-t-3xl border border-slate-200 bg-white shadow-2xl sm:rounded-2xl"
+          >
+            <div className="flex items-center justify-between border-b border-slate-100 bg-rose-50/70 px-4 py-3.5">
+              <div className="flex items-center gap-2">
+                <PhoneCall className="h-4.5 w-4.5 text-rose-600" />
+                <div>
+                  <h3 className="text-xs font-extrabold text-slate-900 sm:text-sm">
+                    ثبت سیستمی گزارش و شکایت ۱۱۰
+                  </h3>
+                  <p className="text-[11px] text-slate-500">
+                    کد خبر برای شاکی پیامک و گزارش مستقیماً به کارتابل افسر ارجاع ارسال می‌شود.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShow110Modal(false)}
+                className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSubmitCreate110} className="space-y-3 p-4 text-xs">
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block font-bold text-slate-700">نام و نام خانوادگی شاکی</label>
+                  <input
+                    type="text"
+                    required
+                    value={r110Name}
+                    onChange={(e) => setR110Name(e.target.value)}
+                    placeholder="مثلاً: محمدرضا یزدان پناه نامقی"
+                    className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50 px-3"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block font-bold text-slate-700">کد ملی</label>
+                  <input
+                    type="text"
+                    value={r110Nid}
+                    onChange={(e) => setR110Nid(e.target.value)}
+                    placeholder="0081234567"
+                    className="tabular-nums h-10 w-full rounded-xl border border-slate-200 bg-slate-50 px-3"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block font-bold text-slate-700">شماره موبایل (جهت پیامک کد خبر)</label>
+                  <input
+                    type="text"
+                    required
+                    value={r110Mobile}
+                    onChange={(e) => setR110Mobile(e.target.value)}
+                    placeholder="۰۹۹۳۴۸۳۰۳۱۷"
+                    className="tabular-nums h-10 w-full rounded-xl border border-slate-200 bg-slate-50 px-3"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block font-bold text-slate-700">موضوع گزارش ۱۱۰</label>
+                  <input
+                    type="text"
+                    required
+                    value={r110Title}
+                    onChange={(e) => setR110Title(e.target.value)}
+                    className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50 px-3"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="mb-1 block font-bold text-slate-700">محل وقوع</label>
+                <input
+                  type="text"
+                  value={r110Location}
+                  onChange={(e) => setR110Location(e.target.value)}
+                  placeholder="نشانی دقیق گزارش‌شدۀ تماس ۱۱٠..."
+                  className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50 px-3"
+                />
+              </div>
+
+              <div>
+                <label className="mb-1 block font-bold text-slate-700">شرح مشاهدات و گزارش افسر ۱۱۰</label>
+                <textarea
+                  rows={3}
+                  required
+                  value={r110Desc}
+                  onChange={(e) => setR110Desc(e.target.value)}
+                  placeholder="متن گزارش و اقدام صحنه جهت ارسال به افسر ارجاع و پزشکی قانونی..."
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 p-3"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setShow110Modal(false)}
+                  className="min-h-[40px] rounded-xl border border-slate-200 bg-white px-4 font-bold text-slate-600"
+                >
+                  انصراف
+                </button>
+                <button
+                  type="submit"
+                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-rose-600 px-4 font-extrabold text-white hover:bg-rose-700"
+                >
+                  <Send className="h-3.5 w-3.5" />
+                  <span>ثبت، پیامک کد خبر و ارسال به افسر ارجاع</span>
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

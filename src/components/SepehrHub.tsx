@@ -125,6 +125,13 @@ interface SepehrHubProps {
     survey: CaseSurveyResponse
   ) => void;
   onRequestTheftInsuranceCertificate?: (caseId: string, companyName: string) => void;
+  onOpenVehicleRelease?: () => void;
+  onUploadForensicCertificate?: (caseId: string, fileName: string) => void;
+  onResolveSubjectMismatch?: (
+    caseId: string,
+    acceptSuggested: boolean,
+    citizenReply?: string
+  ) => void;
 }
 
 function getSubCaseIconSpec(caseDef: SepehrCaseDef): {
@@ -246,13 +253,11 @@ function getSubCaseIconSpec(caseDef: SepehrCaseDef): {
     case 'SV-33': // استعلامات اداری و قضایی
       return { icon: <FileSearch className="h-5 w-5" />, badgeCls: 'bg-emerald-50 text-emerald-700' };
 
-    // مشاوره، گمشدگان و اشیای پیداشده
-    case 'SV-34': // مشاوره، مددکاری و صلح
-      return { icon: <HeartHandshake className="h-5 w-5" />, badgeCls: 'bg-teal-50 text-teal-700' };
+    // گمشدگان اشخاص و اشیای پیداشده
     case 'SV-37': // اعلام گم شدن اشخاص
-      return { icon: <UserSearch className="h-5 w-5" />, badgeCls: 'bg-teal-50 text-teal-700' };
+      return { icon: <UserSearch className="h-5 w-5" />, badgeCls: 'bg-emerald-50 text-emerald-700' };
     case 'SV-38': // تحویل اشیای پیداشده
-      return { icon: <PackageCheck className="h-5 w-5" />, badgeCls: 'bg-teal-50 text-teal-700' };
+      return { icon: <PackageCheck className="h-5 w-5" />, badgeCls: 'bg-blue-50 text-blue-700' };
 
     // احکام دادگاه و امور کلانتری
     case 'SV-24': // ابلاغ و احضار قضایی
@@ -291,10 +296,6 @@ function getSubCaseIconSpec(caseDef: SepehrCaseDef): {
       return { icon: <FileText className="h-5 w-5" />, badgeCls: 'bg-amber-50 text-amber-700' };
     case 'SV-08': // بررسی وقوع فوت یا تولد
       return { icon: <FileCheck2 className="h-5 w-5" />, badgeCls: 'bg-amber-50 text-amber-700' };
-    case 'SV-09': // احراز نشانی محل سکونت مشمول
-      return { icon: <MapPin className="h-5 w-5" />, badgeCls: 'bg-amber-50 text-amber-700' };
-    case 'SV-10': // همکاری تخریب ساخت‌وساز غیرمجاز
-      return { icon: <HardHat className="h-5 w-5" />, badgeCls: 'bg-amber-50 text-amber-700' };
     case 'SV-11': // کمک به افراد دارای نیاز ویژه
       return { icon: <HeartHandshake className="h-5 w-5" />, badgeCls: 'bg-amber-50 text-amber-700' };
     case 'SV-12': // جمع‌آوری معتادان متجاهر و متکدیان
@@ -318,8 +319,6 @@ function getServiceGroupIcon(groupId: string) {
       return { icon: <CarFront className="h-6 w-6" />, badgeCls: 'bg-sky-50 text-sky-700' };
     case 'certs_moving':
       return { icon: <Truck className="h-6 w-6" />, badgeCls: 'bg-emerald-50 text-emerald-700' };
-    case 'counseling_missing':
-      return { icon: <HeartHandshake className="h-6 w-6" />, badgeCls: 'bg-teal-50 text-teal-700' };
     case 'judicial':
       return { icon: <Scale className="h-6 w-6" />, badgeCls: 'bg-indigo-50 text-indigo-700' };
     case 'referrals':
@@ -347,6 +346,9 @@ export const SepehrHub: React.FC<SepehrHubProps> = ({
   onSubmitCaseSurvey,
   onSubmitCertificateSurvey,
   onRequestTheftInsuranceCertificate,
+  onOpenVehicleRelease,
+  onUploadForensicCertificate,
+  onResolveSubjectMismatch,
 }) => {
   const [section, setSection] = useState<SepehrSection>(initialTab);
 
@@ -562,6 +564,9 @@ export const SepehrHub: React.FC<SepehrHubProps> = ({
         onSubmitCaseSurvey={onSubmitCaseSurvey}
         onSubmitCertificateSurvey={onSubmitCertificateSurvey}
         onRequestTheftInsuranceCertificate={onRequestTheftInsuranceCertificate}
+        onOpenVehicleRelease={onOpenVehicleRelease}
+        onUploadForensicCertificate={onUploadForensicCertificate}
+        onResolveSubjectMismatch={onResolveSubjectMismatch}
         getSubCaseIconSpec={getSubCaseIconSpec}
         getServiceGroupIcon={getServiceGroupIcon}
       />
@@ -1528,6 +1533,9 @@ export const SepehrHub: React.FC<SepehrHubProps> = ({
             onSubmitCaseSurvey={onSubmitCaseSurvey}
             onSubmitCertificateSurvey={onSubmitCertificateSurvey}
             onRequestTheftInsuranceCertificate={onRequestTheftInsuranceCertificate}
+            onOpenVehicleRelease={onOpenVehicleRelease}
+            onUploadForensicCertificate={onUploadForensicCertificate}
+            onResolveSubjectMismatch={onResolveSubjectMismatch}
           />
         )}
 

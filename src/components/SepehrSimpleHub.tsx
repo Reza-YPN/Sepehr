@@ -73,6 +73,13 @@ interface SepehrSimpleHubProps {
     survey: CaseSurveyResponse
   ) => void;
   onRequestTheftInsuranceCertificate?: (caseId: string, companyName: string) => void;
+  onOpenVehicleRelease?: () => void;
+  onUploadForensicCertificate?: (caseId: string, fileName: string) => void;
+  onResolveSubjectMismatch?: (
+    caseId: string,
+    acceptSuggested: boolean,
+    citizenReply?: string
+  ) => void;
   getSubCaseIconSpec: (caseDef: SepehrCaseDef) => {
     icon: React.ReactNode;
     badgeCls: string;
@@ -105,6 +112,9 @@ export const SepehrSimpleHub: React.FC<SepehrSimpleHubProps> = ({
   onSubmitCaseSurvey,
   onSubmitCertificateSurvey,
   onRequestTheftInsuranceCertificate,
+  onOpenVehicleRelease,
+  onUploadForensicCertificate,
+  onResolveSubjectMismatch,
   getSubCaseIconSpec,
   getServiceGroupIcon,
 }) => {
@@ -1098,6 +1108,9 @@ export const SepehrSimpleHub: React.FC<SepehrSimpleHubProps> = ({
               onSubmitCaseSurvey={onSubmitCaseSurvey}
               onSubmitCertificateSurvey={onSubmitCertificateSurvey}
               onRequestTheftInsuranceCertificate={onRequestTheftInsuranceCertificate}
+              onOpenVehicleRelease={onOpenVehicleRelease}
+              onUploadForensicCertificate={onUploadForensicCertificate}
+              onResolveSubjectMismatch={onResolveSubjectMismatch}
             />
           ) : section === 'guide' ? (
             /* ======================== 5. SIMPLE GUIDE PAGE ======================== */

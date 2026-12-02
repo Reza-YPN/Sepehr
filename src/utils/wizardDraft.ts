@@ -9,6 +9,8 @@ export interface SepehrWizardDraft {
   forOther: boolean;
   selfFacePhotoDataUrl?: string;
   selfFacePhotoName?: string;
+  selfFaceVideoDataUrl?: string;
+  selfFaceVideoReadPrompt?: string;
   otherPerson: {
     fullName: string;
     nationalId: string;
@@ -16,6 +18,8 @@ export interface SepehrWizardDraft {
     contactPhone: string;
     facePhotoDataUrl?: string;
     facePhotoName?: string;
+    faceVideoDataUrl?: string;
+    faceVideoReadPrompt?: string;
   };
   otherVerified: boolean;
   step: 1 | 2 | 3 | 4 | 5;

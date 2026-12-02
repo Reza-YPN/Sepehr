@@ -289,7 +289,12 @@ export function preparePersianTextForSpeech(cleanDisplayText: string): string {
     .replace(/\s+/g, ' ')
     .trim();
 
-  // 2. Tracking / Case codes like SPR-1405-123456, KL-1405-1024, CR-03
+  // 2. Tracking / Case dossier codes like STC-431280-14050825 or SPR-1405-123456
+  text = text.replace(
+    /\b([A-Za-z]{2,4})-(\d{5,8})-(\d{4})(\d{2})(\d{2})\b/g,
+    (_m, prefix: string, seq: string, y: string, mo: string, d: string) =>
+      `${expandLatinToken(prefix)}، شُماره‌یِ ${spellDigitsForSpeech(seq)}، تاریخِ ${formatPersianDateForSpeech(y, mo, d)}`
+  );
   text = text.replace(
     /\b([A-Za-z]{2,4})-(\d{4})-(\d{3,8})\b/g,
     (_m, prefix: string, year: string, seq: string) =>

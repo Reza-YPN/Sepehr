@@ -755,28 +755,36 @@ export function getContextualCertificateSpecs(params: {
     });
   }
 
-  // 9. برگه معرفی‌نامه ترخیص پارکینگ (SV-05)
+  // 9. برگه معرفی‌نامه ترخیص پارکینگ خودرو و موتورسیکلت (SV-05)
   if (codes.has('SV-05')) {
     specs.push({
       id: 'CERT-VEHICLE-RELEASE',
-      title: 'فرم تکمیلی ترخیص الکترونیکی خودرو از پارکینگ',
-      reason: 'برای صدور برگه ترخیص، شماره نامه رفع توقیف دادگاه و نام پارکینگ ضروری است.',
-      badgeText: 'ضروری برای ترخیص',
+      title: 'فرم تکمیلی پرونده ترخیص خودرو و موتورسیکلت از پارکینگ',
+      reason: 'هدف این بخش تشکیل و تکمیل پرونده وسیله نقلیه (خودرو یا موتورسیکلت) جهت ترخیص از پارکینگ است.',
+      badgeText: 'تکمیل پرونده ترخیص',
       badgeTone: 'blue',
-      prefilledHighlights: [...(plateSummary ? [{ label: 'پلاک خودرو/موتور', value: plateSummary }] : [])],
+      prefilledHighlights: [
+        ...(fieldValues['release_vehicle_kind']
+          ? [{ label: 'نوع وسیله', value: String(fieldValues['release_vehicle_kind']) }]
+          : []),
+        ...(fieldValues['release_impound_reason']
+          ? [{ label: 'علت توقیف', value: String(fieldValues['release_impound_reason']) }]
+          : []),
+        ...(plateSummary ? [{ label: 'پلاک خودرو/موتور', value: plateSummary }] : []),
+      ],
       linkedDocId: 'doc_court_release',
-      linkedDocLabel: 'تصویر نامه قضایی رفع توقیف',
+      linkedDocLabel: 'تصویر نامه قضایی رفع توقیف / قبض پارکینگ',
       linkedDocRequired: true,
       questions: [
         {
           key: 'release_court_no',
-          label: 'شماره نامه یا دستور قضایی رفع توقیف',
+          label: 'شماره نامه رفع توقیف یا قبض پارکینگ (جهت تکمیل پرونده ترخیص)',
           type: 'text',
           placeholder: 'مثلاً ۱۴۰۵/۹۱۰۳۴ — شعبه ...',
         },
         {
           key: 'release_parking_name',
-          label: 'نام پارکینگ محل نگهداری خودرو (در صورت اطلاع)',
+          label: 'نام پارکینگ محل نگهداری خودرو یا موتورسیکلت',
           type: 'text',
           placeholder: 'مثلاً پارکینگ شماره ۳ راهور',
         },
@@ -785,7 +793,7 @@ export function getContextualCertificateSpecs(params: {
   }
 
   // 10. ارجاع محرمانه به دایره مددکاری / اورژانس اجتماعی ۱۲۳
-  if (codes.has('CR-32') || codes.has('CR-33') || codes.has('CR-34') || codes.has('SV-34')) {
+  if (codes.has('CR-32') || codes.has('CR-33') || codes.has('CR-34')) {
     specs.push({
       id: 'CERT-SOCIAL-REFERRAL',
       title: 'فرم ارجاع محرمانه به دایره مددکاری اجتماعی / بهزیستی (۱۲۳)',

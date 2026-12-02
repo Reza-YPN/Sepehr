@@ -12,6 +12,8 @@ import {
   Gavel,
   HeartHandshake,
   Lock,
+  Newspaper,
+  PhoneCall,
   Search,
   ShieldAlert,
   ShieldCheck,
@@ -19,7 +21,7 @@ import {
   UserCheck,
   Users,
 } from 'lucide-react';
-import { OfficerSession, StationDepartmentId } from '../types/sepehr';
+import { OfficerSession, StationDepartmentId, UserRole } from '../types/sepehr';
 import {
   OFFICER_PRESET_PROFILES,
   OfficerPermissions,
@@ -35,7 +37,7 @@ interface OfficerGuidePanelProps {
   onClose?: () => void;
 }
 
-type GuideCategory = 'all' | 'referral' | 'departments' | 'inbox';
+type GuideCategory = 'all' | 'hierarchy' | 'classification' | 'departments' | 'inbox';
 
 interface OfficerGuideSection {
   id: string;
@@ -58,7 +60,15 @@ function dispatchOfficerAiPrompt(prompt: string) {
   );
 }
 
-function getDeptIcon(deptId?: StationDepartmentId) {
+function getRoleBadgeIcon(role: UserRole, deptId?: StationDepartmentId) {
+  if (role === 'station_chief' || role === 'deputy_chief') {
+    return <ShieldCheck className="h-4 w-4" />;
+  }
+  if (role === 'duty_officer') return <Users className="h-4 w-4" />;
+  if (role === 'officer_110') return <PhoneCall className="h-4 w-4" />;
+  if (role === 'investigation_officer') return <Search className="h-4 w-4" />;
+  if (role === 'deputy_judicial') return <Gavel className="h-4 w-4" />;
+
   switch (deptId) {
     case 'judicial':
       return <Gavel className="h-4 w-4" />;
@@ -79,55 +89,74 @@ function getDeptIcon(deptId?: StationDepartmentId) {
 
 const OFFICER_GUIDE_ITEMS: OfficerGuideSection[] = [
   {
-    id: 'guide-referral-officer',
-    category: 'referral',
-    title: 'نقش و محدوده دید افسر ارجاع کلانتری',
+    id: 'guide-chief-hierarchy',
+    category: 'hierarchy',
+    title: 'رئیس کلانتری (ادمین کل)، جانشین و افسر نگهبان همه‌کاره',
     summary:
-      'تمامی پرونده‌های ثبت‌شده توسط شهروندان در سامانه سپهر، در گام اول به کارتابل افسر ارجاع وارد می‌شود.',
-    unitTag: 'توزیع و ارجاع اولیه',
-    badgeCls: 'bg-blue-50 text-blue-700',
-    icon: <ArrowLeftRight className="h-5 w-5" />,
+      'تمامی پرونده‌ها و اخبار کلانتری در گام اول وارد کارتابل رئیس کلانتری می‌شوند و از آنجا ارجاع می‌گردند.',
+    unitTag: 'فرماندهی و ادمین کل',
+    badgeCls: 'bg-indigo-50 text-indigo-700',
+    icon: <ShieldCheck className="h-5 w-5" />,
     points: [
-      'افسر ارجاع کلانتری علاوه بر عنوان پرونده، خلاصه اظهارات، مشخصات کلیدی و مندرجات متنی ثبت‌شده در سپهر را جهت تشخیص صحیح دایره مقصد مشاهده می‌کند؛ فایل‌ها و پیوست‌های مدرکی خام پس از ارجاع صرفاً در اختیار رئیس دایره ذی‌ربط قرار می‌گیرد.',
-      'جمع‌بندی هوشمند صرفاً نقش کمکی دارد و دایره مرتبط را برای استحضار معرفی می‌کند؛ انتخاب و تصمیم نهایی ارجاع منحصراً توسط افسر محترم ارجاع انجام می‌گیرد.',
-      'پس از انتخاب دایره ذی‌ربط از میان دوایر و معاونت‌های شش‌گانه و تایید ثبت اولیه، پرونده در کارتابل رئیس یا معاون همان دایره نمایش داده می‌شود.',
-      'چنانچه اطلاعات اولیه حتی برای تشخیص دایره مقصد کافی نباشد، افسر ارجاع می‌تواند پرونده را جهت رفع نقص به شاکی مرجوع نماید.',
+      'رئیس کلانتری ادمین کل سامانه است؛ می‌تواند عناوین ۳ کلاسه‌بندی پرونده و سرفصل‌های اخبار کلانتری را در بخش تنظیمات ادمین ویرایش کند.',
+      'در صورت غیبت هم‌زمان رئیس کلانتری و جانشین ایشان، پرونده‌های جدید مستقیماً به کارتابل فرد جایگزین انتخاب‌شده توسط رئیس کلانتری ارسال می‌شوند.',
+      'در نبود سایر مأمورین، افسر نگهبان (با تایید رئیس کلانتری) نقش همه‌کاره کلانتری را برعهده داشته و دسترسی کامل به پرونده‌ها و ارجاعات دارد.',
+      'بخش اخبار کلانتری دارای دو سرفصل «اخبار عادی» و «اخبار مهم» (مانند آتش‌سوزی) است که اخبار مهم پس از بررسی رئیس کلانتری به معاون قضایی ارجاع می‌شوند.',
     ],
-    aiPrompt: 'نحوه کار افسر ارجاع کلانتری با جمع‌بندی کمکی و تفکیک دوایر شش‌گانه چگونه است؟',
-    keywords: ['افسر ارجاع', 'ثبت اولیه', 'خلاصه', 'جمع‌بندی هوشمند', 'محرمانگی'],
+    aiPrompt: 'سازوکار ورود پرونده به کارتابل رئیس کلانتری، جانشینی و افسر نگهبان همه‌کاره چگونه است؟',
+    keywords: ['رئیس کلانتری', 'جانشین', 'افسر نگهبان', 'ادمین کل', 'اخبار'],
+  },
+  {
+    id: 'guide-case-classes-and-110',
+    category: 'classification',
+    title: 'کلاسه‌بندی ۳گانه پرونده‌ها و چرخه شکایت ۱۱٠ تا دادسرا',
+    summary:
+      'تمامی پرونده‌ها در کلانتری به ۳ کلاسه‌بندی اصلی تفکیک می‌شوند و شکایات ۱۱۰ با کد خبر پیامکی تا ارسال به دادسرا پیگیری می‌گردند.',
+    unitTag: 'کلاسه‌بندی و ۱۱٠',
+    badgeCls: 'bg-sky-50 text-sky-700',
+    icon: <PhoneCall className="h-5 w-5" />,
+    points: [
+      '۱) ۲۱ کلاسه: پرونده‌ها و گزارش‌هایی که صرفاً جهت ثبت گزارش و بایگانی مستقیم داخل کلانتری نگهداری می‌شوند.',
+      '۲) ۷ کلاسه: پرونده‌های قابل رسیدگی و حل‌وفصل داخلی کلانتری (مانند سرقت لوازم خودرو، سرقت دوچرخه و موارد مشابه).',
+      '۳) ارجاع مستقیم به پلیس تخصصی: پرونده‌هایی مانند سرقت منزل یا قتل که مستقیم به پلیس آگاهی و پلیس‌های تخصصی ارجاع می‌گردند.',
+      'افسر ۱۱٠ گزارش را به‌صورت سیستمی تایپ کرده و هم‌زمان کد خبر برای شهروند پیامک می‌شود و گزارش مستقیم به افسر ارجاع و سپس افسر تحقیق می‌رود.',
+      'شهروند با کد خبر پیامک‌شده به پزشکی قانونی مراجعه و گواهی را ثبت می‌کند تا پرونده از کارتابل مأمور به دادسرا ارسال شود.',
+    ],
+    aiPrompt: 'تفاوت ۲۱ کلاسه، ۷ کلاسه، پلیس تخصصی و روند کد خبر ۱۱۰ تا پزشکی قانونی و دادسرا چیست؟',
+    keywords: ['۲۱ کلاسه', '۷ کلاسه', 'پلیس تخصصی', 'کد خبر', 'پزشکی قانونی', 'دادسرا'],
   },
   {
     id: 'guide-six-departments',
     category: 'departments',
-    title: 'آشنایی با رؤسای دوایر و معاونت‌های شش‌گانه کلانتری',
+    title: 'دوایر شش‌گانه کلانتری و مرجوعی مغایرت موضوع',
     summary:
-      'پس از ثبت اولیه و ابلاغ ارجاع، رئیس دایره یا معاون مربوطه پرونده را در بخش «پرونده‌های من» سامانه خود با کلیه جزئیات مشاهده می‌کند.',
-    unitTag: 'دوایر شش‌گانه کلانتری',
-    badgeCls: 'bg-indigo-50 text-indigo-700',
-    icon: <Building2 className="h-5 w-5" />,
+      'تمامی مأمورین می‌توانند در صورت انتخاب موضوع اشتباه توسط شاکی، پرونده را جهت اصلاح موضوع مرجوع نمایند.',
+    unitTag: 'دوایر ۶گانه و مرجوعی',
+    badgeCls: 'bg-amber-50 text-amber-800',
+    icon: <ArrowLeftRight className="h-5 w-5" />,
     points: [
       ...STATION_DEPARTMENTS.map((d) => `${d.headTitle} (${d.title}): ${d.shortDesc}.`),
-      'رئیس دایره یا معاون مربوطه علاوه بر مشاهده تمامی اطلاعات ثبت‌شده در سپهر، امکان صدور گواهی، ثبت نظریه و گزارش اقدام، اختتام پرونده یا عودت به افسر ارجاع را دارد.',
+      'چنانچه شاکی عنوان پرونده را اشتباه انتخاب کرده باشد (مثلاً ثبت سرقت لوازم خودرو در عنوان سرقت خودرو)، مأمور می‌تواند با پیشنهاد موضوع صحیح، پرونده را بارها مرجوع کند.',
     ],
-    aiPrompt: 'هر یک از ۶ دایره کلانتری (خدمات قضایی، پیشگیری، اطلاعات، اجتماعی، اداری و تجسس) مسئول چه پرونده‌هایی هستند؟',
-    keywords: ['دایره', 'خدمات قضایی', 'پیشگیری', 'اطلاعات', 'اجتماعی', 'اداری', 'تجسس'],
+    aiPrompt: 'اگر شهروند موضوع پرونده را اشتباه انتخاب کرده باشد مأمور چگونه آن را مرجوع می‌کند؟',
+    keywords: ['دوایر', 'مرجوع', 'موضوع اشتباه', 'خدمات قضایی', 'تجسس'],
   },
   {
     id: 'guide-my-cases-buckets',
     category: 'inbox',
-    title: 'ساختار بخش «پرونده‌های من» (جدید · مشاهده‌شده · مرجوع‌شده)',
+    title: 'تب‌های کارتابل پرونده‌های مأمور (جدید · در دست اقدام · مختومه)',
     summary:
-      'در صفحه اول کارتابل مأمور، آیکون «پرونده‌های من» قرار دارد که پرونده‌ها را در سه دسته شفاف نمایش می‌دهد.',
-    unitTag: 'ناوبری پرونده‌های من',
+      'پرونده‌های هر مأمور در سه سبد شفاف جدید، در دست اقدام و مختومه دسته‌بندی می‌شوند.',
+    unitTag: 'پرونده‌های من',
     badgeCls: 'bg-emerald-50 text-emerald-700',
-    icon: <Users className="h-5 w-5" />,
+    icon: <Newspaper className="h-5 w-5" />,
     points: [
-      'جدید: پرونده‌های تازه‌واردی که هنوز توسط نقش فعلی باز نشده‌اند و در انتظار بررسی اولیه یا اقدام هستند.',
-      'مشاهده‌شده: پرونده‌هایی که بازبینی شده‌اند یا پس از ارجاع و صدور گواهی در چرخه رسیدگی/بایگانی قرار دارند.',
-      'مرجوع‌شده: پرونده‌هایی که برای رفع نقص به شاکی برگشت خورده‌اند یا توسط رئیس دایره جهت اصلاح مسیر به افسر ارجاع عودت داده شده‌اند.',
+      'جدید: پرونده‌ها یا گزارش‌های ۱۱٠ تازه‌واردی که هنوز بررسی نشده‌اند.',
+      'در دست اقدام: پرونده‌های بازشده، در حال تحقیق، منتظر گواهی پزشکی قانونی یا مرجوعی اصلاح موضوع.',
+      'مختومه: پرونده‌های تکمیل‌شده، بایگانی ۲۱ کلاسه، ارسال‌شده به دادسرا یا انصرافی.',
     ],
-    aiPrompt: 'تفاوت تب‌های جدید، مشاهده‌شده و مرجوع‌شده در بخش پرونده‌های من چیست؟',
-    keywords: ['پرونده‌های من', 'جدید', 'مشاهده‌شده', 'مرجوع‌شده'],
+    aiPrompt: 'تفاوت تب‌های جدید، در دست اقدام و مختومه در کارتابل مأمور چیست؟',
+    keywords: ['جدید', 'در دست اقدام', 'مختومه', 'پرونده‌های من'],
   },
 ];
 
@@ -159,12 +188,12 @@ export const OfficerGuidePanel: React.FC<OfficerGuidePanelProps> = ({
   }, [searchQuery, category]);
 
   const roleCapabilities = [
-    { label: 'ثبت اولیه و ارجاع به دوایر ۶گانه', allowed: permissions.canReferCases },
-    { label: 'مشاهده کلیه جزئیات پرونده سپهر', allowed: permissions.canViewFullDetails },
-    { label: 'صدور گواهی و ثبت نتیجه دایره', allowed: permissions.canIssueCertificate },
-    { label: 'مرجوع به شاکی (رفع نقص)', allowed: permissions.canReturnToCitizen },
-    { label: 'عودت پرونده به افسر ارجاع', allowed: permissions.canReturnToReferral },
-    { label: 'اختتام نهایی پرونده در دایره', allowed: permissions.canCloseCase },
+    { label: 'مدیریت کل و تنظیمات ادمین', allowed: permissions.canAccessAdminPanel },
+    { label: 'ارجاع پرونده‌ها و کلاسه‌بندی ۳گانه', allowed: permissions.canReferCases || permissions.isInvestigationOfficer },
+    { label: 'ثبت گزارش ۱۱٠ و پیامک کد خبر', allowed: permissions.canCreate110Report },
+    { label: 'مرجوعی بابت موضوع اشتباه', allowed: permissions.canRemandSubjectMismatch },
+    { label: 'ارسال پرونده پزشکی قانونی به دادسرا', allowed: permissions.canSendToProsecutor },
+    { label: 'دسترسی به بخش اخبار کلانتری', allowed: permissions.canAccessNews },
   ];
 
   return (
@@ -177,10 +206,10 @@ export const OfficerGuidePanel: React.FC<OfficerGuidePanelProps> = ({
             </div>
             <div>
               <h2 className="text-sm font-extrabold text-slate-900 sm:text-base">
-                راهنمای کارتابل افسر ارجاع و دوایر ۶گانه کلانتری
+                راهنمای کارتابل کلانتری، رئیس کلانتری، ۱۱۰ و دوایر ۶گانه
               </h2>
               <p className="mt-1 text-xs leading-relaxed text-slate-600">
-                شغل فعال فعلی:{' '}
+                سمت فعال فعلی:{' '}
                 <strong className="text-blue-800">
                   {session.fullName} ({getRoleDisplayLabel(session.role)} · {session.stationName})
                 </strong>
@@ -225,7 +254,7 @@ export const OfficerGuidePanel: React.FC<OfficerGuidePanelProps> = ({
         {onSelectPreset && (
           <div className="mt-3.5 border-t border-blue-100 pt-3">
             <div className="mb-2 text-[11px] font-bold text-slate-600">
-              انتخاب شغل / سمت جهت مشاهده کارتابل مربوطه:
+              انتخاب سمت یا رده سازمانی جهت مشاهده کارتابل مربوطه:
             </div>
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
               {OFFICER_PRESET_PROFILES.map((preset) => {
@@ -246,7 +275,7 @@ export const OfficerGuidePanel: React.FC<OfficerGuidePanelProps> = ({
                         isActive ? 'bg-white/20 text-white' : 'bg-blue-50 text-blue-700'
                       }`}
                     >
-                      {getDeptIcon(preset.departmentId)}
+                      {getRoleBadgeIcon(preset.role, preset.departmentId)}
                     </div>
                     <div className="min-w-0">
                       <div className="truncate text-[11px] font-extrabold">{preset.roleLabel}</div>
@@ -273,52 +302,33 @@ export const OfficerGuidePanel: React.FC<OfficerGuidePanelProps> = ({
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="جستجو در راهنما (افسر ارجاع، دوایر ۶گانه، پرونده‌های من...)"
+            placeholder="جستجو در راهنما (رئیس کلانتری، ۲۱ کلاسه، ۷ کلاسه، ۱۱۰...)"
             className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50 pr-9 pl-3 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:bg-white focus:outline-none"
           />
         </div>
 
-        {(() => {
-          const tabs: { id: GuideCategory; label: string }[] = [
-            { id: 'all', label: 'همه سرفصل‌ها' },
-            { id: 'referral', label: 'افسر ارجاع' },
-            { id: 'departments', label: 'دوایر ۶گانه' },
-            { id: 'inbox', label: 'پرونده‌های من' },
-          ];
-          if (category === 'all') {
-            return (
-              <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5">
-                {tabs.map((tab) => (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    onClick={() => setCategory(tab.id)}
-                    className="inline-flex min-h-[38px] shrink-0 items-center rounded-xl border border-slate-200 bg-white px-3 text-xs font-bold text-slate-600 transition hover:border-blue-300 whitespace-nowrap"
-                  >
-                    {tab.label}
-                  </button>
-                ))}
-              </div>
-            );
-          }
-          const activeTab = tabs.find((t) => t.id === category);
-          return (
-            <div className="sepehr-focus-strip">
-              <div className="sepehr-focus-strip-inner flex items-center justify-between gap-2 px-3 py-1.5">
-                <span className="text-xs font-extrabold text-slate-900 whitespace-nowrap">
-                  {activeTab?.label}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setCategory('all')}
-                  className="min-h-[32px] shrink-0 rounded-lg border border-slate-300 bg-white px-2.5 text-[11px] font-bold text-slate-700 hover:bg-slate-50 whitespace-nowrap"
-                >
-                  همه سرفصل‌ها
-                </button>
-              </div>
-            </div>
-          );
-        })()}
+        <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5">
+          {[
+            { id: 'all' as GuideCategory, label: 'همه سرفصل‌ها' },
+            { id: 'hierarchy' as GuideCategory, label: 'رئیس کلانتری و نگهبان' },
+            { id: 'classification' as GuideCategory, label: 'کلاسه و ۱۱٠' },
+            { id: 'departments' as GuideCategory, label: 'دوایر و مرجوعی' },
+            { id: 'inbox' as GuideCategory, label: 'پرونده‌های من' },
+          ].map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setCategory(tab.id)}
+              className={`inline-flex min-h-[38px] shrink-0 items-center rounded-xl px-3 text-xs font-bold transition whitespace-nowrap ${
+                category === tab.id
+                  ? 'bg-slate-900 text-white'
+                  : 'border border-slate-200 bg-white text-slate-600 hover:border-blue-300'
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
       </div>
 
       <div className={simpleMode ? 'space-y-2' : 'grid grid-cols-1 gap-3 lg:grid-cols-2'}>
