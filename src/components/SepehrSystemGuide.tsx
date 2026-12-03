@@ -14,11 +14,16 @@ import {
   QrCode,
   UserCheck,
   Save,
+  Hash,
 } from 'lucide-react';
 import { SocialWorkRequest } from '../types/sepehr';
-import { toPersianDigits, validateIranMobile } from '../utils/validators';
+import { toPersianDigits } from '../utils/validators';
 import { getSystemDatePersian, getSystemTimePersian } from '../utils/dateTime';
 import { TEHRAN_STATIONS } from '../data/stations';
+import {
+  DOSSIER_TRACK_DIGIT_LABELS,
+  decodeCaseDossierCode,
+} from '../utils/caseDossierCode';
 
 interface SepehrSystemGuideProps {
   onOpenCaseByCode?: (caseCode: string) => void;
@@ -29,7 +34,7 @@ const GUIDE_QUESTIONS_KEY = 'sepehr_guide_questions_v1';
 
 interface ProcessGuide {
   id: string;
-  category: 'theft' | 'police_work' | 'system' | 'social';
+  category: 'theft' | 'police_work' | 'system';
   title: string;
   summary: string;
   handlingUnit: string;
@@ -47,11 +52,11 @@ const PROCESS_GUIDES: ProcessGuide[] = [
     category: 'system',
     title: 'آشنایی کامل با بخش‌های کلانتری مجازی (سپهر)',
     summary:
-      'همه امکانات کلانتری مجازی (سپهر) به زبان ساده برای ثبت غیرحضوری شکایت، خدمات انتظامی، مشاوره مددکاری و پیگیری با کد QR.',
+      'همه امکانات کلانتری مجازی (سپهر) به زبان ساده برای ثبت غیرحضوری شکایت، خدمات انتظامی و پیگیری پرونده‌ها با کد QR.',
     handlingUnit: 'راهنمای سامانه',
     durationHint: 'مطالعه ۲ دقیقه‌ای',
     steps: [
-      'در صفحه اصلی کلانتری مجازی (سپهر) ۴ بخش اصلی وجود دارد: ۱) ثبت شکایت (۶ دسته‌بندی موضوعات کیفری و مراجعه به کلانتری)، ۲) خدمات انتظامی (امور اداری کلانتری، مفقودی پلاک و مدارک، ترخیص خودرو و گواهی‌ها)، ۳) مشاوره انتظامی (دایره مددکاری اجتماعی و صلح و سازش) و ۴) پرونده‌های من (پیگیری پرونده‌های جاری/مختومه و افزودن دستی پرونده). «راهنمای سامانه» نیز همیشه از گوشه بالای صفحه در دسترس است.',
+      'در صفحه اصلی کلانتری مجازی (سپهر) ۳ بخش اصلی وجود دارد: ۱) ثبت شکایت (۶ دسته‌بندی موضوعات کیفری و مراجعه به کلانتری)، ۲) خدمات انتظامی (امور اداری کلانتری، مفقودی پلاک و مدارک، اشیای پیداشده و گمشدگان، ترخیص خودرو و موتورسیکلت و گواهی‌ها) و ۳) پرونده‌های من (پیگیری پرونده‌های جاری/مختومه، افزودن دستی پرونده و پیگیری ترخیص وسیله نقلیه). «راهنمای سامانه» نیز همیشه از گوشه بالای صفحه در دسترس است.',
       'ثبت به جای فرد دیگر: اگر گوشی فردی دزدیده شده یا امکان ورود ندارد، با زدن «ثبت به جای فرد دیگر» و وارد کردن نام، کد ملی و تاریخ تولد ایشان، پرونده مستقیم برای خود او هم ثبت می‌شود.',
       'موضوعات همراه در یک پرونده: اگر هم‌زمان چند اتفاق افتاده (مثلاً ضرب و جرح همراه با سرقت)، در گام ۱ فرم می‌توانید موضوع دوم را هم اضافه کنید تا در همان پرونده تکمیل شود.',
       'ذخیره خودکار پیش‌نویس: هنگام پر کردن فرم، اطلاعات به‌طور خودکار ذخیره می‌شوند تا با قطع اینترنت یا بستن صفحه از بین نروند.',
@@ -59,6 +64,24 @@ const PROCESS_GUIDES: ProcessGuide[] = [
     ],
     requiredDocs: ['برای ثبت به جای فرد دیگر، داشتن نام، کد ملی ۱۰ رقمی و تاریخ تولد صاحب پرونده کافی است.'],
     keywords: ['سپهر', 'پیش‌نویس', 'qr', 'پرینت', 'دانلود', 'پرونده', 'کد ملی', 'فرد دیگر', 'سامانه', 'راهنما'],
+  },
+  {
+    id: 'guide-dossier-formula',
+    category: 'system',
+    title: 'فرمول ساختاریافته و معنادار شماره کلاسه پرونده چیست؟',
+    summary:
+      'هر شماره کلاسه از ۳ بخش خوانا ساخته می‌شود: پیشوند انگلیسی موضوع (S + دو حرف)، کد عددی ۸ رقمی معنادار (کلانتری + رده + موضوع + نوبت) و تاریخ ۸ رقمی ثبت پرونده.',
+    handlingUnit: 'ساختار یکپارچه کدگذاری سپهر',
+    durationHint: 'مثال: STC-10710101-14050825',
+    steps: [
+      'بخش اول (پیشوند ۳ حرفی انگلیسی): حرف S (سامانه سپهر) + دو حرف اول نام انگلیسی پرونده؛ مثلاً سرقت خودرو (ThiefCar ← TC) می‌شود STC، سرقت موتورسیکلت (ThiefMotor ← TM) می‌شود STM و ترخیص خودرو و موتور (VehicleRelease ← VR) می‌شود SVR.',
+      'بخش دوم (کد عددی ۸ رقمی معنادار — فرمول SSS T CC NN): ۳ رقم اول (SSS) کد کلانتری حوزه استحفاظی (مثلاً ۱۰۷ فلسطین یا ۱۲۶ تهرانپارس) است.',
+      'رقم چهارم (T) رده و کانال تشکیل پرونده را نشان می‌دهد: ۱= شکایت سپهر، ۲= خدمات انتظامی، ۳= احکام و مرجوعه قضایی، ۴= گزارش فوریتی ۱۱۰، ۵= ثبت حضوری/دستی.',
+      'ارقام پنجم و ششم (CC) شماره موضوع در فهرست کلانتری (مثلاً ۰۱ برای سرقت خودرو CR-01 و ۰۵ برای ترخیص SV-05) و ارقام هفتم و هشتم (NN) نوبت ثبت روزانه در همان کلانتری (۰۱ به بالا) است.',
+      'بخش سوم (۸ رقم پایانی): تاریخ دقیق ثبت پرونده به فرمت فشرده شمسی YYYYMMDD است (مثلاً 14050825 یعنی ۱۴۰۵/۰۸/۲۵).',
+    ],
+    requiredDocs: ['در همین بخش راهنما می‌توانید هر شماره کلاسه را وارد کنید تا سامانه تک‌تک اجزای آن را رمزگشایی و نمایش دهد.'],
+    keywords: ['کلاسه', 'فرمول', 'کد پرونده', 'کد پیگیری', 'رمزگشا', 'stc', 'svr', 'شماره پرونده'],
   },
   {
     id: 'guide-theft-car',
@@ -135,23 +158,6 @@ const PROCESS_GUIDES: ProcessGuide[] = [
     relatedCaseLabel: 'رفتن به تشکیل پرونده ترخیص خودرو و موتورسیکلت',
     keywords: ['پلاک', 'مفقودی پلاک', 'تعویض پلاک', 'پارکینگ', 'ترخیص', 'توقیف', 'موتورسیکلت'],
   },
-  {
-    id: 'guide-counseling-process',
-    category: 'social',
-    title: 'روال مشاوره انتظامی و دایره مددکاری اجتماعی در کلانتری چگونه است؟',
-    summary:
-      'بخش مشاوره انتظامی (دایره مددکاری اجتماعی) در صفحه اول کلانتری مجازی برای حل مسالمت‌آمیز اختلافات خانوادگی، همسایگی و حمایت اجتماعی بدون تشکیل پرونده کیفری است.',
-    handlingUnit: 'دایره مددکاری اجتماعی کلانتری',
-    durationHint: 'تعیین وقت ظرف ۲۴ تا ۴۸ ساعت کاری',
-    steps: [
-      'در صفحه اول کلانتری مجازی (سپهر) وارد بخش «مشاوره انتظامی» شوید تا فرم مددکاری اجتماعی باز شود.',
-      'موضوع مشاوره یا صلح و سازش و زمان مناسب را ثبت کنید؛ پرونده کاملاً محرمانه و جدا از سوابق انتظامی است.',
-      'کارشناس مددکاری با شما تماس گرفته یا زمان جلسه حضوری را هماهنگ می‌کند.',
-      'در اختلافات همسایگی یا خانوادگی، با رضایت دو طرف جلسه صلح و سازش برگزار و صورت‌جلسه توافق تنظیم می‌شود.',
-    ],
-    requiredDocs: ['برای مشاوره و مددکاری نیاز به مدرک قضایی نیست.'],
-    keywords: ['مددکاری', 'مشاوره', 'مشاوره انتظامی', 'صلح', 'سازش', 'خانواده', 'همسایه', 'محرمانه', 'بهزیستی'],
-  },
 ];
 
 export const SepehrSystemGuide: React.FC<SepehrSystemGuideProps> = ({
@@ -198,6 +204,8 @@ export const SepehrSystemGuide: React.FC<SepehrSystemGuideProps> = ({
   const [qPhone, setQPhone] = useState('۰۹۹۳۴۸۳۰۳۱۷');
   const [qError, setQError] = useState('');
   const [lastAnsweredQuestion, setLastAnsweredQuestion] = useState<SocialWorkRequest | null>(null);
+  const [decoderInput, setDecoderInput] = useState('STC-10710101-14050825');
+  const decodedFormula = useMemo(() => decodeCaseDossierCode(decoderInput), [decoderInput]);
 
   const filteredGuides = useMemo(() => {
     const q = guideSearch.trim().toLowerCase();
@@ -221,7 +229,7 @@ export const SepehrSystemGuide: React.FC<SepehrSystemGuideProps> = ({
     if (matched) {
       return `راهنمای مرتبط (${matched.title}): ${matched.steps.join(' ← ')} | مرجع: ${matched.handlingUnit}`;
     }
-    return 'پرسش شما ثبت شد. می‌توانید مراحل پرونده‌های پرتکرار را در فهرست همین صفحه مشاهده کنید یا در صورت نیاز به راهنمایی فردی، از بخش «مشاوره انتظامی» درخواست تماس با کارشناس را ثبت نمایید.';
+    return 'پرسش شما ثبت شد. می‌توانید مراحل پرونده‌های پرتکرار را در فهرست همین صفحه مشاهده کنید یا در صورت نیاز، از بخش «خدمات انتظامی» و «ثبت شکایت» اقدام نمایید.';
   };
 
   const handleSubmitQuestion = (e: React.FormEvent) => {
@@ -279,7 +287,6 @@ export const SepehrSystemGuide: React.FC<SepehrSystemGuideProps> = ({
             { id: 'system', label: 'امکانات سپهر' },
             { id: 'theft', label: 'سرقت' },
             { id: 'police_work', label: 'پزشکی قانونی و پلاک' },
-            { id: 'social', label: 'مشاوره' },
           ] as const;
           if (guideCategory === 'all') {
             return (
@@ -432,6 +439,53 @@ export const SepehrSystemGuide: React.FC<SepehrSystemGuideProps> = ({
             </form>
           )}
         </div>
+
+        {/* Compact Dossier Code Formula Box */}
+        <div className="space-y-3 rounded-2xl border border-indigo-200 bg-indigo-50/55 p-3.5 text-xs">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 font-extrabold text-indigo-950">
+              <Hash className="h-4 w-4 text-indigo-600" />
+              <span>فرمول و رمزگشای شماره کلاسه پرونده</span>
+            </div>
+            <span dir="ltr" className="rounded-lg bg-white px-2 py-0.5 font-mono text-[10.5px] font-extrabold text-indigo-800">
+              SXX-SSSTCCNN-YYYYMMDD
+            </span>
+          </div>
+          <input
+            type="text"
+            dir="ltr"
+            value={decoderInput}
+            onChange={(e) => setDecoderInput(e.target.value)}
+            placeholder="STC-10710101-14050825"
+            className="h-10 w-full rounded-xl border border-indigo-200 bg-white px-3 text-left font-mono text-xs font-bold text-slate-900 focus:border-indigo-500 focus:outline-none"
+          />
+          {decodedFormula.valid ? (
+            <div className="grid grid-cols-2 gap-1.5 text-[10.5px]">
+              <div className="rounded-lg bg-white px-2.5 py-1.5">
+                <span className="text-slate-500">موضوع: </span>
+                <strong className="text-indigo-900">{decodedFormula.fullPrefix} ({decodedFormula.enName})</strong>
+              </div>
+              <div className="rounded-lg bg-white px-2.5 py-1.5">
+                <span className="text-slate-500">کلانتری: </span>
+                <strong className="text-slate-900">{decodedFormula.stationLabel}</strong>
+              </div>
+              <div className="rounded-lg bg-white px-2.5 py-1.5">
+                <span className="text-slate-500">رده ({toPersianDigits(decodedFormula.trackDigit)}): </span>
+                <strong className="text-slate-900">{decodedFormula.trackLabel}</strong>
+              </div>
+              <div className="rounded-lg bg-white px-2.5 py-1.5">
+                <span className="text-slate-500">تاریخ / نوبت: </span>
+                <strong className="tabular-nums text-slate-900">
+                  {decodedFormula.formattedDatePersian} (نوبت {toPersianDigits(decodedFormula.dailyDigits)})
+                </strong>
+              </div>
+            </div>
+          ) : (
+            <p className="text-[11px] font-semibold text-amber-800">
+              قالب نمونه استاندارد: <span dir="ltr" className="font-mono font-bold">STC-10710101-14050825</span>
+            </p>
+          )}
+        </div>
       </div>
     );
   }
@@ -497,6 +551,161 @@ export const SepehrSystemGuide: React.FC<SepehrSystemGuideProps> = ({
         </div>
       </div>
 
+      {/* Formula Blueprint & Interactive Dossier Code Decoder */}
+      <div className="rounded-3xl border border-indigo-200 bg-gradient-to-l from-indigo-50/75 via-white to-blue-50/40 p-5 shadow-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-indigo-600 text-white">
+              <Hash className="h-5 w-5" />
+            </div>
+            <div>
+              <h3 className="text-sm font-extrabold text-slate-900 sm:text-base">
+                فرمول معنادار شماره کلاسه پرونده در سامانه سپهر
+              </h3>
+              <p className="mt-0.5 text-[11px] text-slate-600">
+                شماره کلاسه به صورت تصادفی ساخته نمی‌شود؛ هر بخش از کد نشان‌دهنده موضوع انگلیسی، کلانتری حوزه، رده پرونده، کد موضوع، نوبت و تاریخ ثبت است.
+              </p>
+            </div>
+          </div>
+          <span
+            dir="ltr"
+            className="rounded-xl border border-indigo-200 bg-white px-3 py-1 font-mono text-xs font-extrabold text-indigo-800"
+          >
+            S[XX] - [SSS][T][CC][NN] - [YYYYMMDD]
+          </span>
+        </div>
+
+        {/* Visual Anatomy Breakdown for STC-10710101-14050825 */}
+        <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
+          <div className="rounded-2xl border border-blue-200 bg-white p-3 text-center">
+            <div dir="ltr" className="font-mono text-base font-black text-blue-700">STC</div>
+            <div className="mt-1 text-[11px] font-extrabold text-slate-800">S + دو حرف موضوع</div>
+            <div className="mt-0.5 text-[10px] text-slate-500">مثال: ThiefCar → TC</div>
+          </div>
+          <div className="rounded-2xl border border-emerald-200 bg-white p-3 text-center">
+            <div dir="ltr" className="font-mono text-base font-black text-emerald-700">107</div>
+            <div className="mt-1 text-[11px] font-extrabold text-slate-800">کد ۳ رقمی کلانتری</div>
+            <div className="mt-0.5 text-[10px] text-slate-500">حوزه استحفاظی (۱۰۷ فلسطین)</div>
+          </div>
+          <div className="rounded-2xl border border-violet-200 bg-white p-3 text-center">
+            <div dir="ltr" className="font-mono text-base font-black text-violet-700">1</div>
+            <div className="mt-1 text-[11px] font-extrabold text-slate-800">نوع و کانال ثبت</div>
+            <div className="mt-0.5 text-[10px] text-slate-500">۱ شکایت · ۲ خدمت · ۳ قضایی · ۴ ۱۱۰</div>
+          </div>
+          <div className="rounded-2xl border border-amber-200 bg-white p-3 text-center">
+            <div dir="ltr" className="font-mono text-base font-black text-amber-700">01</div>
+            <div className="mt-1 text-[11px] font-extrabold text-slate-800">کد ردیف موضوع</div>
+            <div className="mt-0.5 text-[10px] text-slate-500">CR-01 سرقت خودرو / SV-05 ترخیص</div>
+          </div>
+          <div className="rounded-2xl border border-sky-200 bg-white p-3 text-center">
+            <div dir="ltr" className="font-mono text-base font-black text-sky-700">01</div>
+            <div className="mt-1 text-[11px] font-extrabold text-slate-800">نوبت روزانه پرونده</div>
+            <div className="mt-0.5 text-[10px] text-slate-500">ترتیب ثبت در کلانتری طی روز</div>
+          </div>
+          <div className="rounded-2xl border border-slate-300 bg-white p-3 text-center">
+            <div dir="ltr" className="font-mono text-base font-black text-slate-800">14050825</div>
+            <div className="mt-1 text-[11px] font-extrabold text-slate-800">تاریخ ثبت پرونده</div>
+            <div className="mt-0.5 text-[10px] text-slate-500">۱۴۰۵/۰۸/۲۵ (فشرده)</div>
+          </div>
+        </div>
+
+        {/* Track Legend + Interactive Live Decoder */}
+        <div className="mt-4 grid grid-cols-1 gap-3 lg:grid-cols-12">
+          <div className="rounded-2xl border border-indigo-100 bg-white p-3.5 lg:col-span-6">
+            <div className="text-xs font-extrabold text-slate-900">
+              راهنمای رقم چهارم (کد رده و کانال تشکیل پرونده — T):
+            </div>
+            <div className="mt-2 grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+              {Object.entries(DOSSIER_TRACK_DIGIT_LABELS).map(([digit, label]) => (
+                <div
+                  key={digit}
+                  className="flex items-center gap-2 rounded-xl bg-slate-50 px-2.5 py-1.5 text-[11px]"
+                >
+                  <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-indigo-600 font-mono text-[11px] font-extrabold text-white">
+                    {digit}
+                  </span>
+                  <span className="font-semibold text-slate-700">{label}</span>
+                </div>
+              ))}
+            </div>
+            <div className="mt-2.5 flex flex-wrap items-center gap-1.5 text-[10.5px] text-slate-600">
+              <span className="font-bold text-slate-800">نمونه پیشوندهای انگلیسی:</span>
+              <span dir="ltr" className="rounded-md bg-blue-50 px-1.5 py-0.5 font-mono font-bold text-blue-800">STC: ThiefCar</span>
+              <span dir="ltr" className="rounded-md bg-blue-50 px-1.5 py-0.5 font-mono font-bold text-blue-800">STM: ThiefMotor</span>
+              <span dir="ltr" className="rounded-md bg-teal-50 px-1.5 py-0.5 font-mono font-bold text-teal-800">SVR: VehicleRelease</span>
+              <span dir="ltr" className="rounded-md bg-orange-50 px-1.5 py-0.5 font-mono font-bold text-orange-800">SPA: PhysicalAssault</span>
+            </div>
+          </div>
+
+          <div className="rounded-2xl border border-indigo-100 bg-white p-3.5 lg:col-span-6">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-extrabold text-slate-900">
+                رمزگشای آنلاین شماره کلاسه پرونده:
+              </span>
+              <div className="flex flex-wrap gap-1">
+                {[
+                  { label: 'سرقت خودرو', code: 'STC-10710101-14050825' },
+                  { label: 'ترخیص موتور/خودرو', code: 'SVR-12620501-14050825' },
+                  { label: 'گزارش ۱۱۰', code: 'SPA-12641901-14050825' },
+                ].map((sample) => (
+                  <button
+                    key={sample.code}
+                    type="button"
+                    onClick={() => setDecoderInput(sample.code)}
+                    className={`rounded-lg border px-2 py-0.5 text-[10px] font-bold transition ${
+                      decoderInput.trim().toUpperCase() === sample.code
+                        ? 'border-indigo-500 bg-indigo-50 text-indigo-800'
+                        : 'border-slate-200 bg-slate-50 text-slate-600 hover:border-indigo-300'
+                    }`}
+                  >
+                    {sample.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <input
+              type="text"
+              dir="ltr"
+              value={decoderInput}
+              onChange={(e) => setDecoderInput(e.target.value)}
+              placeholder="مثال: STC-10710101-14050825"
+              className="mt-2.5 h-10 w-full rounded-xl border border-slate-300 bg-slate-50 px-3 text-left font-mono text-xs font-extrabold text-slate-900 focus:border-indigo-500 focus:bg-white focus:outline-none"
+            />
+
+            {decodedFormula.valid ? (
+              <div className="mt-2.5 grid grid-cols-1 gap-1.5 text-[11px] sm:grid-cols-2">
+                <div className="rounded-xl bg-slate-50 px-2.5 py-1.5">
+                  <span className="text-slate-500">پیشوند موضوع: </span>
+                  <strong dir="ltr" className="font-mono font-extrabold text-indigo-800">
+                    {decodedFormula.fullPrefix}
+                  </strong>{' '}
+                  <span className="text-slate-600">({decodedFormula.enName})</span>
+                </div>
+                <div className="rounded-xl bg-slate-50 px-2.5 py-1.5">
+                  <span className="text-slate-500">واحد کلانتری: </span>
+                  <strong className="text-slate-900">{decodedFormula.stationLabel}</strong>
+                </div>
+                <div className="rounded-xl bg-slate-50 px-2.5 py-1.5">
+                  <span className="text-slate-500">کانال / رده ({toPersianDigits(decodedFormula.trackDigit)}): </span>
+                  <strong className="text-slate-900">{decodedFormula.trackLabel}</strong>
+                </div>
+                <div className="rounded-xl bg-slate-50 px-2.5 py-1.5">
+                  <span className="text-slate-500">کد موضوع و تاریخ: </span>
+                  <strong className="tabular-nums text-slate-900">
+                    {decodedFormula.matchedCaseCode || toPersianDigits(decodedFormula.topicDigits)} · {decodedFormula.formattedDatePersian} (نوبت {toPersianDigits(decodedFormula.dailyDigits)})
+                  </strong>
+                </div>
+              </div>
+            ) : (
+              <div className="mt-2.5 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] font-semibold text-amber-800">
+                برای رمزگشایی، شماره کلاسه را طبق قالب <span dir="ltr" className="font-mono font-bold">SXX-SSSTCCNN-YYYYMMDD</span> وارد کنید یا یکی از نمونه‌های بالا را بزنید.
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+
       {/* Search + Category Filter */}
       <div className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:flex-row sm:items-center sm:justify-between">
         <div className="relative flex-1">
@@ -516,7 +725,6 @@ export const SepehrSystemGuide: React.FC<SepehrSystemGuideProps> = ({
             { id: 'system', label: 'توضیحات کلانتری مجازی (سپهر)' },
             { id: 'theft', label: 'سرقت و اموال' },
             { id: 'police_work', label: 'پزشکی قانونی و پلاک' },
-            { id: 'social', label: 'مشاوره و مددکاری' },
           ] as const;
           if (guideCategory === 'all') {
             return (

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { PoliceManHome } from './components/PoliceManHome';
 import { PoliceManLogin } from './components/PoliceManLogin';
 import { SepehrHub, SepehrSection } from './components/SepehrHub';
@@ -10,6 +10,7 @@ import {
 import { OfficerAiChatbot } from './components/OfficerAiChatbot';
 import {
   AssistantContextPayload,
+  CaseAttendanceRecord,
   CaseCertificateRecord,
   CaseClassificationType,
   CaseSurveyResponse,
@@ -23,6 +24,15 @@ import {
   StationDepartmentId,
   StationNewsItem,
 } from './types/sepehr';
+import {
+  fetchStationNewsApi,
+  fetchStationSettingsApi,
+  recordAttendanceEventApi,
+  saveStationNewsApi,
+  saveStationSettingsApi,
+  syncCasesBulkApi,
+  syncCaseToServerApi,
+} from './services/apiIntegrations';
 import { getCaseByCode } from './data/sepehrCatalog';
 import { toPersianDigits } from './utils/validators';
 import { getSystemDatePersian, getSystemTimePersian } from './utils/dateTime';
@@ -80,7 +90,7 @@ const INITIAL_STATION_NEWS: StationNewsItem[] = [
 const INITIAL_SAMPLE_CASES: SepehrTrackedCase[] = [
   {
     id: 'sample-active-pending',
-    trackingCode: 'SPH-430012-14050825',
+    trackingCode: 'SPH-12612401-14050825',
     caseTypeCode: 'CR-24',
     title: 'مزاحمت تلفنی یا پیامکی',
     station: 'کلانتری ۱۲۶ تهرانپارس',
@@ -135,7 +145,7 @@ const INITIAL_SAMPLE_CASES: SepehrTrackedCase[] = [
   },
   {
     id: 'sample-active-service',
-    trackingCode: 'SHT-426810-14050825',
+    trackingCode: 'SHT-12620201-14050825',
     caseTypeCode: 'SV-02',
     title: 'برگه حمل اثاثیه منزل',
     station: 'کلانتری ۱۲۶ تهرانپارس',
@@ -217,7 +227,7 @@ const INITIAL_SAMPLE_CASES: SepehrTrackedCase[] = [
   },
   {
     id: 'sample-active-judicial-order',
-    trackingCode: 'SAW-421590-14050824',
+    trackingCode: 'SAW-10732701-14050824',
     caseTypeCode: 'SV-27',
     title: 'اجرای حکم جلب و دستور قضایی',
     station: 'کلانتری ۱۰۷ فلسطین',
@@ -280,7 +290,7 @@ const INITIAL_SAMPLE_CASES: SepehrTrackedCase[] = [
   },
   {
     id: 'sample-active-returned',
-    trackingCode: 'SPA-417890-14050824',
+    trackingCode: 'SPA-14511901-14050824',
     caseTypeCode: 'CR-19',
     title: 'درگیری و آسیب بدنی (ضرب و جرح)',
     station: 'کلانتری ونک',
@@ -298,6 +308,23 @@ const INITIAL_SAMPLE_CASES: SepehrTrackedCase[] = [
     createdAtTimestamp: 1763125000000,
     source: 'app',
     note: 'پرونده با درخواست معرفی‌نامه پزشکی قانونی ثبت شده و منتظر پاسخ تکمیلی شهروند است.',
+    attendanceRecords: [
+      {
+        id: 'att-init-call-venak',
+        caseId: 'sample-active-returned',
+        trackingCode: 'SPA-14511901-14050824',
+        stationName: 'کلانتری ونک',
+        eventType: 'officer_phone_call',
+        reasonCategory: 'تماس تلفنی مأمور جهت پیگیری مدارک درمانی و پزشکی قانونی',
+        reasonDetail: 'تماس تلفنی با شاکی ثبت شد (بدون ثبت دعوت مراجعه حضوری توسط مأمور).',
+        recordedByRole: 'dept_investigation',
+        recordedByName: 'سروان ابوالفضل قاسمی (دایره تجسس)',
+        recordedByUnit: 'دایره تجسس کلانتری ونک',
+        date: '۱۴۰۵/۰۸/۲۵',
+        time: '۱۰:۱۵',
+        timestamp: 1763205000000,
+      },
+    ],
     submitter: {
       fullName: 'محمدرضا یزدان پناه نامقی',
       mobile: '۰۹۹۳۴۸۳۰۳۱۷',
@@ -368,7 +395,7 @@ const INITIAL_SAMPLE_CASES: SepehrTrackedCase[] = [
   },
   {
     id: 'sample-active-judicial-ref',
-    trackingCode: 'SFR-409320-14050823',
+    trackingCode: 'SFR-11851701-14050823',
     caseTypeCode: 'SV-17',
     title: 'تحقیق بازگشت به زندگی مشترک (مرجوعه دادگاه)',
     station: 'کلانتری ۱۱۸ ستارخان',
@@ -422,7 +449,7 @@ const INITIAL_SAMPLE_CASES: SepehrTrackedCase[] = [
   },
   {
     id: 'sample-active-1',
-    trackingCode: 'STA-391204-14050823',
+    trackingCode: 'STA-10710301-14050823',
     caseTypeCode: 'CR-03',
     relatedCaseCodes: ['CR-28'],
     relatedCaseTitles: ['خسارت و تخریب اموال'],
@@ -445,6 +472,23 @@ const INITIAL_SAMPLE_CASES: SepehrTrackedCase[] = [
     createdAtTimestamp: 1763020000000,
     source: 'app',
     note: 'پلاک خودرو ثبت و از راهور و بیمه مرکزی استعلام شد. هم‌زمان خسارت شکستن شیشه هم در پرونده لحاظ شده است.',
+    attendanceRecords: [
+      {
+        id: 'att-init-visit-107',
+        caseId: 'sample-active-1',
+        trackingCode: 'STA-10710301-14050823',
+        stationName: 'کلانتری ۱۰۷ فلسطین',
+        eventType: 'officer_in_person_request',
+        reasonCategory: 'اخذ امضا و تکمیل برگ اظهارات رسمی',
+        reasonDetail: 'دعوت حضوری جهت امضای برگ اظهارات و تطبیق مدارک خودرو برای گواهی ۱۵ روزه بیمه ایران.',
+        recordedByRole: 'dept_investigation',
+        recordedByName: 'رئیس دایره تجسس کلانتری ۱۰۷ فلسطین',
+        recordedByUnit: 'دایره تجسس کلانتری ۱۰۷ فلسطین',
+        date: '۱۴۰۵/۰۸/۲۴',
+        time: '۱۰:۳۰',
+        timestamp: 1763110000000,
+      },
+    ],
     submitter: {
       fullName: 'محمدرضا یزدان پناه نامقی',
       mobile: '۰۹۹۳۴۸۳۰۳۱۷',
@@ -552,7 +596,7 @@ const INITIAL_SAMPLE_CASES: SepehrTrackedCase[] = [
   },
   {
     id: 'sample-closed-1',
-    trackingCode: 'SLP-104812-14050715',
+    trackingCode: 'SLP-11850101-14050715',
     caseTypeCode: 'SV-01',
     title: 'گم شدن یک پلاک خودرو',
     station: 'کلانتری ۱۱۸ ستارخان',
@@ -609,7 +653,7 @@ const INITIAL_SAMPLE_CASES: SepehrTrackedCase[] = [
       {
         section: 'اطلاعات پرونده',
         items: [
-          { label: 'شماره کلاسه', value: 'SLP-104812-14050715' },
+          { label: 'شماره کلاسه', value: 'SLP-11850101-14050715' },
           { label: 'نتیجه', value: 'صدور گواهی مفقودی تک‌پلاک' },
         ],
       },
@@ -617,7 +661,7 @@ const INITIAL_SAMPLE_CASES: SepehrTrackedCase[] = [
   },
   {
     id: 'sample-active-intel',
-    trackingCode: 'SCH-429105-14050825',
+    trackingCode: 'SCH-12612601-14050825',
     caseTypeCode: 'CR-26',
     title: 'تهدید و مزاحمت در فضای مجازی',
     station: 'کلانتری ۱۲۶ تهرانپارس',
@@ -660,7 +704,7 @@ const INITIAL_SAMPLE_CASES: SepehrTrackedCase[] = [
   },
   {
     id: 'sample-active-theft-lock',
-    trackingCode: 'STC-431280-14050825',
+    trackingCode: 'STC-10710101-14050825',
     caseTypeCode: 'CR-01',
     title: 'سرقت خودرو',
     station: 'کلانتری ۱۰۷ فلسطین',
@@ -760,7 +804,7 @@ const INITIAL_NOTIFICATIONS: SepehrNotification[] = [
   {
     id: 'notif-init-1',
     caseId: 'sample-active-returned',
-    trackingCode: 'SPA-417890-14050824',
+    trackingCode: 'SPA-14511901-14050824',
     caseTitle: 'درگیری و آسیب بدنی (ضرب و جرح)',
     title: 'برگشت پرونده جهت پاسخ به سوال تکمیلی',
     message:
@@ -772,7 +816,7 @@ const INITIAL_NOTIFICATIONS: SepehrNotification[] = [
   {
     id: 'notif-init-2',
     caseId: 'sample-active-1',
-    trackingCode: 'STA-391204-14050823',
+    trackingCode: 'STA-10710301-14050823',
     caseTitle: 'لوازم و داخل خودرو (ضبط و باتری)',
     title: 'پذیرش پرونده در پلیس آگاهی و صدور گواهی بیمه',
     message:
@@ -784,7 +828,7 @@ const INITIAL_NOTIFICATIONS: SepehrNotification[] = [
   {
     id: 'notif-init-3',
     caseId: 'sample-active-pending',
-    trackingCode: 'SPH-430012-14050825',
+    trackingCode: 'SPH-12612401-14050825',
     caseTitle: 'مزاحمت تلفنی یا پیامکی',
     title: 'پرونده در انتظار تایید کلانتری است',
     message:
@@ -869,11 +913,18 @@ export default function App() {
     return INITIAL_STATION_NEWS;
   });
 
+  const adminSettingsMountedRef = useRef(false);
+
   useEffect(() => {
     try {
       localStorage.setItem(ADMIN_SETTINGS_STORAGE_KEY, JSON.stringify(adminSettings));
     } catch {
       // ignore storage write error
+    }
+    if (adminSettingsMountedRef.current) {
+      void saveStationSettingsApi(adminSettings);
+    } else {
+      adminSettingsMountedRef.current = true;
     }
   }, [adminSettings]);
 
@@ -895,6 +946,9 @@ export default function App() {
           trackingCode: c.trackingCode,
           caseTypeCode: c.caseTypeCode,
           title: c.title,
+          station: c.station,
+          is110Report: c.is110Report,
+          source: c.source,
           createdAt: c.createdAt,
         });
         const upgraded =
@@ -902,19 +956,28 @@ export default function App() {
             ? { ...c, trackingCode: nextTrackingCode }
             : c;
 
+        const seedSample = INITIAL_SAMPLE_CASES.find((s) => s.id === upgraded.id);
+        const withAttendance =
+          seedSample &&
+          (!upgraded.attendanceRecords || upgraded.attendanceRecords.length === 0) &&
+          !upgraded.citizenAttendanceSurveyStatus &&
+          seedSample.attendanceRecords
+            ? { ...upgraded, attendanceRecords: seedSample.attendanceRecords }
+            : upgraded;
+
         if (
-          upgraded.preliminaryStatus !== 'pending_station' &&
-          !upgraded.assignedDepartmentId
+          withAttendance.preliminaryStatus !== 'pending_station' &&
+          !withAttendance.assignedDepartmentId
         ) {
-          const deptId = inferDefaultDepartmentForCase(upgraded);
+          const deptId = inferDefaultDepartmentForCase(withAttendance);
           const dept = getDepartmentDef(deptId);
           return {
-            ...upgraded,
+            ...withAttendance,
             assignedDepartmentId: deptId,
             assignedDepartmentLabel: dept?.title,
           };
         }
-        return upgraded;
+        return withAttendance;
       });
 
     try {
@@ -963,12 +1026,32 @@ export default function App() {
     return INITIAL_NOTIFICATIONS;
   });
 
+  const casesSyncMountedRef = useRef(false);
+
   useEffect(() => {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(cases));
     } catch {
-      // ignore storage write error
+      try {
+        const compacted = cases.map((c) => ({
+          ...c,
+          beneficiary: c.beneficiary
+            ? { ...c.beneficiary, faceVideoDataUrl: undefined }
+            : undefined,
+        }));
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(compacted));
+      } catch {
+        // ignore storage write error if browser storage is unavailable
+      }
     }
+
+    if (casesSyncMountedRef.current) {
+      const timer = window.setTimeout(() => {
+        void syncCasesBulkApi(cases);
+      }, 450);
+      return () => window.clearTimeout(timer);
+    }
+    return undefined;
   }, [cases]);
 
   useEffect(() => {
@@ -978,6 +1061,37 @@ export default function App() {
       // ignore storage write error
     }
   }, [notifications]);
+
+  // همگام‌سازی اولیه پرونده‌ها، اخبار و تنظیمات کلانتری با سرور بک‌اند (/api/v1)
+  useEffect(() => {
+    casesSyncMountedRef.current = true;
+    void syncCasesBulkApi(cases);
+    void (async () => {
+      const [serverSettings, serverNews] = await Promise.all([
+        fetchStationSettingsApi(),
+        fetchStationNewsApi(),
+      ]);
+      if (serverSettings) {
+        adminSettingsMountedRef.current = false;
+        setAdminSettings(serverSettings);
+      } else {
+        void saveStationSettingsApi(adminSettings);
+      }
+      if (serverNews && serverNews.length > 0) {
+        setStationNews((prev) => {
+          const map = new Map<string, StationNewsItem>();
+          for (const n of prev) map.set(n.id, n);
+          for (const n of serverNews) map.set(n.id, n);
+          return Array.from(map.values());
+        });
+      } else {
+        for (const item of stationNews) {
+          void saveStationNewsApi(item);
+        }
+      }
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const pushNotification = (notif: Omit<SepehrNotification, 'id' | 'createdAt' | 'read'>) => {
     setNotifications((prev) => [
@@ -999,6 +1113,7 @@ export default function App() {
       createdAtTimestamp: newCase.createdAtTimestamp || Date.now(),
     };
     setCases((prev) => [stamped, ...prev]);
+    void syncCaseToServerApi(stamped);
     pushNotification({
       caseId: stamped.id,
       trackingCode: stamped.trackingCode,
@@ -2004,14 +2119,17 @@ export default function App() {
     const nowTime = getNowPersianTime();
     const todayPersian = getSystemDatePersian();
     const seq = Math.floor(100000 + Math.random() * 899999);
-    const trackSeq = Math.floor(440000 + Math.random() * 50000);
     const newsCode = `۱۱٠-${toPersianDigits(seq)}`;
     const caseTitleText = payload.title.trim() || 'گزارش فوریتی ۱۱٠';
+    const stationName = officerSession.stationName || 'کلانتری ۱۲۶ تهرانپارس';
     const trackingCode = generateCaseDossierCode({
       caseTypeCode: 'CR-19',
       title: caseTitleText,
+      station: stationName,
+      is110Report: true,
+      source: 'app',
       createdAt: todayPersian,
-      numericSeq: trackSeq,
+      existingCodes: cases.map((c) => c.trackingCode),
     });
     const smsTimestamp = `${todayPersian} · ${nowTime}`;
 
@@ -2071,6 +2189,7 @@ export default function App() {
     };
 
     setCases((prev) => [created, ...prev]);
+    void syncCaseToServerApi(created);
     pushNotification({
       caseId: created.id,
       trackingCode: created.trackingCode,
@@ -2284,6 +2403,9 @@ export default function App() {
                 currentTrackingCode: item.trackingCode,
                 newCaseTypeCode: nextCode,
                 newTitle: nextTitle,
+                station: item.station,
+                is110Report: item.is110Report,
+                source: item.source,
                 createdAt: item.createdAt,
               })
             : item.trackingCode;
@@ -2368,24 +2490,29 @@ export default function App() {
       status: 'new_chief',
     };
     setStationNews((prev) => [item, ...prev]);
+    void saveStationNewsApi(item);
   };
 
   const handleReferNewsToJudicial = (newsId: string, judicialNote?: string) => {
     const nowTime = getNowPersianTime();
     const todayPersian = getSystemDatePersian();
+    let updatedNewsItem: StationNewsItem | undefined;
     setStationNews((prev) =>
-      prev.map((n) =>
-        n.id === newsId
-          ? {
-              ...n,
-              status: 'referred_judicial',
-              referredToJudicialAt: `${todayPersian} · ${nowTime}`,
-              referredBy: `${officerSession.rankTitle} ${officerSession.fullName}`,
-              judicialNote: judicialNote?.trim() || 'جهت بررسی فوری قضایی و هماهنگی دادسرا ارجاع شد.',
-            }
-          : n
-      )
+      prev.map((n) => {
+        if (n.id !== newsId) return n;
+        updatedNewsItem = {
+          ...n,
+          status: 'referred_judicial',
+          referredToJudicialAt: `${todayPersian} · ${nowTime}`,
+          referredBy: `${officerSession.rankTitle} ${officerSession.fullName}`,
+          judicialNote: judicialNote?.trim() || 'جهت بررسی فوری قضایی و هماهنگی دادسرا ارجاع شد.',
+        };
+        return updatedNewsItem;
+      })
     );
+    if (updatedNewsItem) {
+      void saveStationNewsApi(updatedNewsItem);
+    }
   };
 
   // === جدید: باز کردن سریع فرم ترخیص خودرو / موتورسیکلت (SV-05) از کارتابل شهروند ===
@@ -2398,6 +2525,174 @@ export default function App() {
       setWizardStepForAssistant(1);
       setScreen('wizard');
       window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  };
+
+  // === جدید: ثبت درخواست مراجعه حضوری شهروند یا تماس تلفنی مأمور (آماده اتصال به پایگاه داده) ===
+  const handleRecordAttendanceOrCall = (
+    caseId: string,
+    payload: {
+      eventType: 'officer_in_person_request' | 'officer_phone_call';
+      reasonCategory: string;
+      reasonDetail?: string;
+    }
+  ) => {
+    const nowTime = getNowPersianTime();
+    const todayPersian = getSystemDatePersian();
+    const cleanReason = payload.reasonCategory.trim() || 'سایر';
+    const cleanDetail = payload.reasonDetail?.trim();
+    let targetCase: SepehrTrackedCase | undefined;
+    let createdRecord: CaseAttendanceRecord | undefined;
+
+    setCases((prev) =>
+      prev.map((item) => {
+        if (item.id !== caseId) return item;
+        targetCase = item;
+        const rec: CaseAttendanceRecord = {
+          id: `att-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+          caseId: item.id,
+          trackingCode: item.trackingCode,
+          stationName: item.station,
+          eventType: payload.eventType,
+          reasonCategory: cleanReason,
+          reasonDetail: cleanDetail || undefined,
+          recordedByRole: officerSession.role,
+          recordedByName: `${officerSession.rankTitle} ${officerSession.fullName}`,
+          recordedByUnit: officerSession.assignedUnit,
+          date: todayPersian,
+          time: nowTime,
+          timestamp: Date.now(),
+        };
+        createdRecord = rec;
+
+        const isVisitInvite = payload.eventType === 'officer_in_person_request';
+        const ev: CaseTimelineEvent = {
+          id: `ev-att-${Date.now()}`,
+          date: todayPersian,
+          time: nowTime,
+          title: isVisitInvite
+            ? `ثبت درخواست مراجعه حضوری به کلانتری (${cleanReason})`
+            : 'ثبت تماس تلفنی مأمور با شهروند',
+          unit: officerSession.assignedUnit,
+          actionStatus: 'accepted',
+          description: isVisitInvite
+            ? `مأمور پرونده مراجعه حضوری شهروند به ${item.station} را به علت «${cleanReason}» ثبت کرد.${
+                cleanDetail ? ` (${cleanDetail})` : ''
+              }`
+            : `تماس تلفنی مأمور با شهروند درباره پرونده ثبت شد (${cleanReason}).${
+                cleanDetail ? ` ${cleanDetail}` : ''
+              }`,
+        };
+
+        const noteRec: OfficerNoteRecord = {
+          id: `note-att-${Date.now()}`,
+          author: `${officerSession.rankTitle} ${officerSession.fullName}`,
+          unit: officerSession.assignedUnit,
+          date: todayPersian,
+          time: nowTime,
+          text: isVisitInvite
+            ? `دعوت مراجعه حضوری ثبت شد — علت: ${cleanReason}${cleanDetail ? ` (${cleanDetail})` : ''}`
+            : `تماس تلفنی با شاکی ثبت شد — موضوع: ${cleanReason}${cleanDetail ? ` (${cleanDetail})` : ''}`,
+          kind: 'note',
+        };
+
+        return {
+          ...item,
+          attendanceRecords: [rec, ...(item.attendanceRecords || [])],
+          officerNotes: [noteRec, ...(item.officerNotes || [])],
+          timeline: [...(item.timeline || []), ev],
+        };
+      })
+    );
+
+    if (targetCase && createdRecord) {
+      void recordAttendanceEventApi(createdRecord);
+      if (payload.eventType === 'officer_in_person_request') {
+        pushNotification({
+          caseId: targetCase.id,
+          trackingCode: targetCase.trackingCode,
+          caseTitle: targetCase.title,
+          title: 'دعوت به مراجعه حضوری در کلانتری',
+          message: `${targetCase.station}: جهت «${cleanReason}» مراجعه حضوری شما در پرونده ${targetCase.trackingCode} ثبت گردید.`,
+          kind: 'question',
+        });
+      }
+    }
+  };
+
+  // === جدید: پاسخ شهروند به نظرسنجی بالای پرونده («آیا به صورت حضوری مراجعه کردید؟» + علت) ===
+  const handleRespondCitizenAttendanceSurvey = (
+    caseId: string,
+    payload: {
+      visitedInPerson: boolean;
+      reasonCategory?: string;
+      reasonDetail?: string;
+    }
+  ) => {
+    const nowTime = getNowPersianTime();
+    const todayPersian = getSystemDatePersian();
+    const cleanReason =
+      payload.reasonCategory?.trim() ||
+      (payload.visitedInPerson
+        ? 'تماس تلفنی مأمور و درخواست حضور در کلانتری'
+        : 'پیگیری غیرحضوری از طریق تماس تلفنی و سامانه سپهر');
+    const cleanDetail = payload.reasonDetail?.trim();
+    let createdRecord: CaseAttendanceRecord | undefined;
+
+    setCases((prev) =>
+      prev.map((item) => {
+        if (item.id !== caseId) return item;
+        const rec: CaseAttendanceRecord = {
+          id: `att-cit-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+          caseId: item.id,
+          trackingCode: item.trackingCode,
+          stationName: item.station,
+          eventType: payload.visitedInPerson
+            ? 'citizen_reported_visit'
+            : 'citizen_confirmed_remote',
+          reasonCategory: cleanReason,
+          reasonDetail: cleanDetail || undefined,
+          recordedByRole: 'citizen',
+          recordedByName: item.submitter?.fullName || item.beneficiary?.fullName || 'شهروند',
+          recordedByUnit: 'کارتابل شهروندی سپهر',
+          date: todayPersian,
+          time: nowTime,
+          timestamp: Date.now(),
+        };
+        createdRecord = rec;
+
+        const ev: CaseTimelineEvent = {
+          id: `ev-cit-att-${Date.now()}`,
+          date: todayPersian,
+          time: nowTime,
+          title: payload.visitedInPerson
+            ? `تایید مراجعه حضوری توسط شهروند (${cleanReason})`
+            : 'اعلام پیگیری غیرحضوری در نظرسنجی مراجعه',
+          unit: 'کلانتری مجازی (سپهر)',
+          actionStatus: 'citizen_replied',
+          description: payload.visitedInPerson
+            ? `شهروند در نظرسنجی بالای پرونده اعلام کرد به علت «${cleanReason}» به کلانتری مراجعه حضوری داشته است.${
+                cleanDetail ? ` (${cleanDetail})` : ''
+              }`
+            : 'شهروند تایید کرد پرونده تنها به‌صورت تلفنی/غیرحضوری پیگیری شده و مراجعه حضوری نداشته است.',
+        };
+
+        return {
+          ...item,
+          citizenAttendanceSurveyStatus: payload.visitedInPerson
+            ? 'confirmed_visit'
+            : 'confirmed_remote',
+          attendanceRecords: [rec, ...(item.attendanceRecords || [])],
+          timeline: [...(item.timeline || []), ev],
+        };
+      })
+    );
+
+    if (createdRecord) {
+      void recordAttendanceEventApi({
+        ...createdRecord,
+        surveyStatusUpdate: payload.visitedInPerson ? 'confirmed_visit' : 'confirmed_remote',
+      });
     }
   };
 
@@ -2499,6 +2794,7 @@ export default function App() {
           onOpenVehicleRelease={handleOpenVehicleRelease}
           onUploadForensicCertificate={handleUploadForensicCertificate}
           onResolveSubjectMismatch={handleResolveSubjectMismatch}
+          onRespondCitizenAttendanceSurvey={handleRespondCitizenAttendanceSurvey}
         />
       )}
 
@@ -2528,6 +2824,7 @@ export default function App() {
           onApprovePreliminary={handleApprovePreliminary}
           onWithdrawCase={handleWithdrawCase}
           onSubmitCaseSurvey={handleSubmitCaseSurvey}
+          existingCaseCodes={cases.map((c) => c.trackingCode)}
         />
       )}
 
@@ -2563,6 +2860,7 @@ export default function App() {
           onAddOfficerNote={handleOfficerAddNote}
           onCloseCase={handleOfficerCloseCase}
           onAdvanceWorkflowStage={handleAdvanceWorkflowStage}
+          onRecordAttendanceOrCall={handleRecordAttendanceOrCall}
           onSelectedCaseChange={setOfficerSelectedCase}
         />
       )}

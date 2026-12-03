@@ -1,4 +1,4 @@
-import { BlockId } from '../types/sepehr';
+import { BlockId, CaseWitnessInfo } from '../types/sepehr';
 
 export const WIZARD_DRAFT_STORAGE_KEY = 'sepehr_wizard_draft_v1';
 
@@ -49,6 +49,8 @@ export interface SepehrWizardDraft {
   };
   unknownSuspectDesc: string;
   witnessInfo: string;
+  witness1?: CaseWitnessInfo;
+  witness2?: CaseWitnessInfo;
   cctvChoice: 'yes' | 'no' | 'unsure';
   cctvPlace: string;
   uploadedDocs: Record<string, string>;

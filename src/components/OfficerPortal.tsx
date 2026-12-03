@@ -4,6 +4,7 @@ import {
   AppWindow,
   ArrowLeftRight,
   ArrowRight,
+  BarChart3,
   BookOpenCheck,
   Briefcase,
   Building2,
@@ -14,6 +15,7 @@ import {
   ClipboardList,
   Cpu,
   Database,
+  Download,
   Eye,
   FileCheck2,
   FileText,
@@ -26,6 +28,7 @@ import {
   Newspaper,
   PhoneCall,
   Printer,
+  RefreshCw,
   RotateCcw,
   Scale,
   Search,
@@ -78,6 +81,13 @@ import { CasePrintSheet } from './CasePrintSheet';
 import { CertificatePrintSheet } from './CertificatePrintSheet';
 import { OfficerGuidePanel } from './OfficerGuidePanel';
 import { SakhaPriorComplaintsBox } from './SakhaPriorComplaintsBox';
+import {
+  OFFICER_IN_PERSON_REASONS,
+  computeStationAttendanceAnalytics,
+  getCaseAttendanceStats,
+  GlobalAttendanceAnalytics,
+} from '../utils/attendanceAnalytics';
+import { fetchAttendanceSummaryApi } from '../services/apiIntegrations';
 
 export interface OfficerNotePayload {
   kind: 'note' | 'judicial_order';
@@ -132,10 +142,25 @@ interface OfficerPortalProps {
     stage: 'investigation' | 'judicial_order' | 'return_and_action',
     options?: { directiveNumber?: string; note?: string }
   ) => void;
+  onRecordAttendanceOrCall?: (
+    caseId: string,
+    payload: {
+      eventType: 'officer_in_person_request' | 'officer_phone_call';
+      reasonCategory: string;
+      reasonDetail?: string;
+    }
+  ) => void;
   onSelectedCaseChange?: (trackedCase: SepehrTrackedCase | null) => void;
 }
 
-type OfficerPortalView = 'home' | 'my_cases' | 'news' | 'admin' | 'inquiries' | 'guide';
+type OfficerPortalView =
+  | 'home'
+  | 'my_cases'
+  | 'news'
+  | 'admin'
+  | 'inquiries'
+  | 'attendance'
+  | 'guide';
 type ModernPopupKey =
   | null
   | 'role_picker'
@@ -294,6 +319,7 @@ export const OfficerPortal: React.FC<OfficerPortalProps> = ({
   onAddOfficerNote,
   onCloseCase,
   onAdvanceWorkflowStage,
+  onRecordAttendanceOrCall,
   onSelectedCaseChange,
 }) => {
   const isSimple = uiMode === 'simple';
@@ -384,6 +410,31 @@ export const OfficerPortal: React.FC<OfficerPortalProps> = ({
   const [caseInquiryResultByCase, setCaseInquiryResultByCase] = useState<
     Record<string, PoliceInquiryExecutionResult | undefined>
   >({});
+
+  // In-person visit & phone call logging state per case
+  const [attModeByCase, setAttModeByCase] = useState<Record<string, 'visit' | 'call' | null>>({});
+  const [attReasonByCase, setAttReasonByCase] = useState<Record<string, string>>({});
+  const [attDetailByCase, setAttDetailByCase] = useState<Record<string, string>>({});
+
+  // Aggregated station attendance analytics + optional live backend snapshot
+  const [serverAttendanceSummary, setServerAttendanceSummary] =
+    useState<GlobalAttendanceAnalytics | null>(null);
+  const [isSyncingAttendance, setIsSyncingAttendance] = useState(false);
+
+  const localAttendanceSummary = useMemo(
+    () => computeStationAttendanceAnalytics(cases),
+    [cases]
+  );
+
+  const refreshServerAttendance = async () => {
+    setIsSyncingAttendance(true);
+    const remote = await fetchAttendanceSummaryApi();
+    if (remote) {
+      setServerAttendanceSummary(remote);
+      notifyToast('آمار مراجعات حضوری از پایگاه داده سرور (/api/v1/attendance/summary) به‌روزرسانی شد.');
+    }
+    setIsSyncingAttendance(false);
+  };
 
   const roleMenuRef = useRef<HTMLDivElement | null>(null);
 
@@ -585,7 +636,12 @@ export const OfficerPortal: React.FC<OfficerPortalProps> = ({
       setPortalView('home');
       return;
     }
-    if (portalView === 'guide' || portalView === 'news' || portalView === 'admin') {
+    if (
+      portalView === 'guide' ||
+      portalView === 'news' ||
+      portalView === 'admin' ||
+      portalView === 'attendance'
+    ) {
       setPortalView('home');
       return;
     }
@@ -1091,6 +1147,262 @@ export const OfficerPortal: React.FC<OfficerPortalProps> = ({
                 <span>ثبت مرجوع به شهروند</span>
               </button>
             </div>
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  // === بخش مشترک: ثبت دفعات و علت درخواست مراجعه حضوری یا تماس تلفنی مأمور (آماده پایگاه داده) ===
+  const renderAttendanceAndCallBox = (item: SepehrTrackedCase) => {
+    const attStats = getCaseAttendanceStats(item);
+    const activeMode = attModeByCase[item.id] || null;
+    const selectedReason =
+      attReasonByCase[item.id] ||
+      (activeMode === 'call'
+        ? 'تماس تلفنی جهت پیگیری پرونده و هماهنگی با شاکی'
+        : OFFICER_IN_PERSON_REASONS[0]);
+    const detailText = attDetailByCase[item.id] || '';
+
+    const submitEntry = () => {
+      if (!onRecordAttendanceOrCall || !activeMode) return;
+      onRecordAttendanceOrCall(item.id, {
+        eventType:
+          activeMode === 'visit' ? 'officer_in_person_request' : 'officer_phone_call',
+        reasonCategory: selectedReason,
+        reasonDetail: detailText.trim() || undefined,
+      });
+      setAttModeByCase((prev) => ({ ...prev, [item.id]: null }));
+      setAttDetailByCase((prev) => ({ ...prev, [item.id]: '' }));
+      notifyToast(
+        activeMode === 'visit'
+          ? 'درخواست مراجعه حضوری شهروند و علت آن در سامانه محاسبه و پایگاه داده ثبت شد.'
+          : 'تماس تلفنی ثبت شد؛ در صورت نبود دعوت حضوری، نظرسنجی مراجعه حضوری بالای پرونده شهروند فعال می‌گردد.'
+      );
+    };
+
+    return (
+      <div className="space-y-3 rounded-2xl border border-indigo-200 bg-indigo-50/40 p-4 text-xs">
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div className="flex items-start gap-2.5">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-indigo-600 text-white">
+              <Building2 className="h-4.5 w-4.5" />
+            </div>
+            <div>
+              <h3 className="text-xs font-extrabold text-slate-900 sm:text-sm">
+                ثبت تعداد و علت درخواست مراجعه حضوری یا تماس تلفنی
+              </h3>
+              <p className="mt-0.5 text-[11px] text-slate-600">
+                اگر تنها تماس تلفنی ثبت شود و دعوت حضوری ثبت نشود، بالای پرونده شهروند نظرسنجی مراجعه حضوری نمایش داده می‌شود.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setPortalView('attendance');
+              void refreshServerAttendance();
+            }}
+            className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg border border-indigo-200 bg-white px-2.5 text-[11px] font-bold text-indigo-800 hover:bg-indigo-50"
+          >
+            <BarChart3 className="h-3.5 w-3.5" />
+            <span>آمار کل کلانتری</span>
+          </button>
+        </div>
+
+        {/* Counters Row */}
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+          <div className="rounded-xl border border-indigo-200/80 bg-white px-3 py-2">
+            <div className="text-[10px] font-semibold text-slate-500">درخواست حضوری مأمور</div>
+            <div className="tabular-nums mt-0.5 text-sm font-extrabold text-indigo-800">
+              {toPersianDigits(attStats.officerInPersonCount)} بار
+            </div>
+          </div>
+          <div className="rounded-xl border border-sky-200/80 bg-white px-3 py-2">
+            <div className="text-[10px] font-semibold text-slate-500">تماس تلفنی ثبت‌شده</div>
+            <div className="tabular-nums mt-0.5 text-sm font-extrabold text-sky-800">
+              {toPersianDigits(attStats.phoneOnlyCallCount)} بار
+            </div>
+          </div>
+          <div className="rounded-xl border border-amber-200/80 bg-white px-3 py-2">
+            <div className="text-[10px] font-semibold text-slate-500">مراجعه اعلامی شهروند</div>
+            <div className="tabular-nums mt-0.5 text-sm font-extrabold text-amber-800">
+              {toPersianDigits(attStats.citizenReportedVisitCount)} بار
+            </div>
+          </div>
+          <div className="rounded-xl border border-emerald-200/80 bg-white px-3 py-2">
+            <div className="text-[10px] font-semibold text-slate-500">جمع کل مراجعات</div>
+            <div className="tabular-nums mt-0.5 text-sm font-extrabold text-emerald-800">
+              {toPersianDigits(attStats.totalVisitsCount)} بار
+            </div>
+          </div>
+        </div>
+
+        {/* Action Buttons */}
+        {onRecordAttendanceOrCall && item.status !== 'closed' && (
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            <button
+              type="button"
+              onClick={() => {
+                setAttModeByCase((prev) => ({
+                  ...prev,
+                  [item.id]: prev[item.id] === 'visit' ? null : 'visit',
+                }));
+                setAttReasonByCase((prev) => ({
+                  ...prev,
+                  [item.id]: OFFICER_IN_PERSON_REASONS[0],
+                }));
+              }}
+              className={`inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border px-3 text-xs font-extrabold transition ${
+                activeMode === 'visit'
+                  ? 'border-indigo-700 bg-indigo-700 text-white'
+                  : 'border-indigo-300 bg-white text-indigo-900 hover:bg-indigo-100/70'
+              }`}
+            >
+              <Building2 className="h-4 w-4" />
+              <span>ثبت درخواست مراجعه حضوری و علت</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setAttModeByCase((prev) => ({
+                  ...prev,
+                  [item.id]: prev[item.id] === 'call' ? null : 'call',
+                }));
+                setAttReasonByCase((prev) => ({
+                  ...prev,
+                  [item.id]: 'تماس تلفنی جهت پیگیری پرونده و هماهنگی با شاکی',
+                }));
+              }}
+              className={`inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border px-3 text-xs font-extrabold transition ${
+                activeMode === 'call'
+                  ? 'border-sky-700 bg-sky-700 text-white'
+                  : 'border-sky-300 bg-white text-sky-900 hover:bg-sky-100/70'
+              }`}
+            >
+              <PhoneCall className="h-4 w-4" />
+              <span>ثبت تماس تلفنی (بدون دعوت حضوری)</span>
+            </button>
+          </div>
+        )}
+
+        {/* Active Recording Form */}
+        {activeMode && (
+          <div className="space-y-2.5 rounded-xl border border-indigo-200 bg-white p-3">
+            <div className="text-xs font-extrabold text-slate-900">
+              {activeMode === 'visit'
+                ? 'انتخاب علت دعوت به مراجعه حضوری در کلانتری:'
+                : 'ثبت موضوع تماس تلفنی با شهروند (فعال‌ساز نظرسنجی مراجعه حضوری):'}
+            </div>
+
+            {activeMode === 'visit' ? (
+              <select
+                value={selectedReason}
+                onChange={(e) =>
+                  setAttReasonByCase((prev) => ({ ...prev, [item.id]: e.target.value }))
+                }
+                className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-bold text-slate-900 focus:border-indigo-500 focus:bg-white focus:outline-none"
+              >
+                {OFFICER_IN_PERSON_REASONS.map((reason) => (
+                  <option key={reason} value={reason}>
+                    {reason}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <input
+                type="text"
+                value={selectedReason}
+                onChange={(e) =>
+                  setAttReasonByCase((prev) => ({ ...prev, [item.id]: e.target.value }))
+                }
+                placeholder="موضوع تماس تلفنی با شاکی..."
+                className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-bold text-slate-900 focus:border-sky-500 focus:bg-white focus:outline-none"
+              />
+            )}
+
+            <input
+              type="text"
+              value={detailText}
+              onChange={(e) =>
+                setAttDetailByCase((prev) => ({ ...prev, [item.id]: e.target.value }))
+              }
+              placeholder={
+                activeMode === 'visit'
+                  ? 'توضیح تکمیلی، ساعت مراجعه یا واحد مراجعه (اختیاری)...'
+                  : 'خلاصه مکالمه تلفنی (اختیاری)...'
+              }
+              className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs text-slate-900 focus:border-indigo-500 focus:bg-white focus:outline-none"
+            />
+
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setAttModeByCase((prev) => ({ ...prev, [item.id]: null }))}
+                className="min-h-[36px] rounded-xl border border-slate-200 bg-white px-3 text-xs font-bold text-slate-600"
+              >
+                انصراف
+              </button>
+              <button
+                type="button"
+                onClick={submitEntry}
+                className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-xl px-4 text-xs font-extrabold text-white ${
+                  activeMode === 'visit'
+                    ? 'bg-indigo-600 hover:bg-indigo-700'
+                    : 'bg-sky-600 hover:bg-sky-700'
+                }`}
+              >
+                <Send className="h-3.5 w-3.5" />
+                <span>
+                  {activeMode === 'visit' ? 'ثبت درخواست حضوری' : 'ثبت تماس تلفنی'}
+                </span>
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* History List */}
+        {attStats.records.length > 0 && (
+          <div className="space-y-1.5 border-t border-indigo-200/70 pt-2.5">
+            <div className="text-[11px] font-bold text-slate-600">
+              سوابق تماس و مراجعات ثبت‌شده روی این پرونده:
+            </div>
+            {attStats.records.map((rec) => (
+              <div
+                key={rec.id}
+                className="rounded-xl border border-slate-200/80 bg-white px-3 py-2 text-[11px]"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-1.5">
+                  <span
+                    className={`font-extrabold ${
+                      rec.eventType === 'officer_in_person_request'
+                        ? 'text-indigo-800'
+                        : rec.eventType === 'citizen_reported_visit'
+                        ? 'text-amber-800'
+                        : rec.eventType === 'officer_phone_call'
+                        ? 'text-sky-800'
+                        : 'text-emerald-800'
+                    }`}
+                  >
+                    {rec.eventType === 'officer_in_person_request'
+                      ? 'دعوت حضوری مأمور'
+                      : rec.eventType === 'officer_phone_call'
+                      ? 'تماس تلفنی مأمور (بدون دعوت حضوری)'
+                      : rec.eventType === 'citizen_reported_visit'
+                      ? 'اعلام مراجعه حضوری در نظرسنجی شهروند'
+                      : 'تایید پیگیری غیرحضوری توسط شهروند'}
+                  </span>
+                  <span className="tabular-nums text-[10px] text-slate-500">
+                    {rec.date} · {rec.time} · {rec.recordedByName}
+                  </span>
+                </div>
+                <div className="mt-1 text-slate-700">
+                  <strong>علت:</strong> {rec.reasonCategory}
+                  {rec.reasonDetail ? ` — ${rec.reasonDetail}` : ''}
+                </div>
+              </div>
+            ))}
           </div>
         )}
       </div>
@@ -1673,6 +1985,7 @@ export const OfficerPortal: React.FC<OfficerPortalProps> = ({
           </div>
         )}
 
+        {renderAttendanceAndCallBox(item)}
         {renderSubjectMismatchPanel(item)}
       </div>
     );
@@ -2465,6 +2778,8 @@ export const OfficerPortal: React.FC<OfficerPortalProps> = ({
             </div>
           )}
         </div>
+
+        {renderAttendanceAndCallBox(item)}
       </div>
     );
   };
@@ -2776,6 +3091,12 @@ export const OfficerPortal: React.FC<OfficerPortalProps> = ({
                   راهنمای سامانه مأمور
                 </span>
               )}
+
+              {portalView === 'attendance' && (
+                <span className="rounded-lg bg-blue-50 px-2 py-1 font-extrabold text-blue-800">
+                  آمار و محاسبه مراجعات حضوری
+                </span>
+              )}
             </div>
 
             <span className="hidden text-[11px] font-semibold text-slate-400 sm:inline">
@@ -3001,6 +3322,36 @@ export const OfficerPortal: React.FC<OfficerPortalProps> = ({
                     </div>
                     <p className="mt-0.5 text-[11px] text-slate-500">
                       راهور و سرقت خودرو، همتا، سنهاب، ثنا، شاهکار، فتا، اماکن، ثبت احوال و سخا
+                    </p>
+                  </div>
+                </div>
+                <ChevronLeft className="h-4 w-4 shrink-0 text-slate-400" />
+              </button>
+            </div>
+
+            {/* Attendance & Phone-Call Calculation Card */}
+            <div className="overflow-hidden rounded-3xl border border-indigo-200/80 bg-white p-4 shadow-xs md:rounded-2xl">
+              <button
+                type="button"
+                onClick={() => {
+                  setPortalView('attendance');
+                  void refreshServerAttendance();
+                }}
+                className="flex w-full items-center justify-between gap-3 text-right transition hover:opacity-90"
+              >
+                <div className="flex items-center gap-3">
+                  <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-indigo-600 text-white md:h-10 md:w-10 md:rounded-xl">
+                    <BarChart3 className="h-5 w-5" />
+                  </div>
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2 text-xs font-extrabold text-slate-900 sm:text-sm">
+                      <span>محاسبه و تحلیل مراجعات حضوری کلانتری</span>
+                      <span className="tabular-nums rounded-md bg-indigo-50 px-2 py-0.5 text-[10.5px] font-extrabold text-indigo-800">
+                        {toPersianDigits(localAttendanceSummary.totalCombinedVisits)} مراجعه
+                      </span>
+                    </div>
+                    <p className="mt-0.5 text-[11px] text-slate-500">
+                      آمار درخواست‌های حضوری مأمور، تماس‌های تلفنی، نظرسنجی شهروندان و خروجی آماده پایگاه داده
                     </p>
                   </div>
                 </div>
@@ -3448,6 +3799,277 @@ export const OfficerPortal: React.FC<OfficerPortalProps> = ({
               </div>
             </div>
           </div>
+        )}
+
+        {/* VIEW 1D: ATTENDANCE & PHONE CALL CALCULATION DASHBOARD */}
+        {portalView === 'attendance' && (
+          (() => {
+            const stats =
+              serverAttendanceSummary &&
+              serverAttendanceSummary.totalCasesWithContact >=
+                localAttendanceSummary.totalCasesWithContact
+                ? serverAttendanceSummary
+                : localAttendanceSummary;
+
+            const handleDownloadAttendanceJson = () => {
+              const exportPayload = {
+                exportedAt: new Date().toISOString(),
+                station: session.stationName,
+                summary: stats,
+              };
+              const blob = new Blob([JSON.stringify(exportPayload, null, 2)], {
+                type: 'application/json;charset=utf-8',
+              });
+              const url = URL.createObjectURL(blob);
+              const link = document.createElement('a');
+              link.href = url;
+              link.download = `sepehr-attendance-report-${Date.now()}.json`;
+              document.body.appendChild(link);
+              link.click();
+              document.body.removeChild(link);
+              URL.revokeObjectURL(url);
+              notifyToast('فایل خروجی JSON آمار مراجعات حضوری آماده انتقال به پایگاه داده دانلود شد.');
+            };
+
+            return (
+              <div className="mx-auto max-w-5xl space-y-4">
+                <div className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex items-center gap-3">
+                      <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-indigo-600 text-white">
+                        <BarChart3 className="h-5 w-5" />
+                      </div>
+                      <div>
+                        <h2 className="text-sm font-extrabold text-slate-900 sm:text-base">
+                          سامانه محاسبه و پایش مراجعات حضوری و تماس‌های کلانتری
+                        </h2>
+                        <p className="text-[11px] text-slate-500">
+                          ثبت دفعات و علت دعوت حضوری مأموران + پایش مراجعات اعلام‌شده توسط شهروند در نظرسنجی بالای پرونده
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => void refreshServerAttendance()}
+                        disabled={isSyncingAttendance}
+                        className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3 text-xs font-bold text-indigo-800 hover:bg-indigo-100 disabled:opacity-60"
+                      >
+                        <RefreshCw
+                          className={`h-3.5 w-3.5 ${isSyncingAttendance ? 'animate-spin' : ''}`}
+                        />
+                        <span>همگام‌سازی با سرور</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleDownloadAttendanceJson}
+                        className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 text-xs font-extrabold text-white hover:bg-slate-800"
+                      >
+                        <Download className="h-3.5 w-3.5" />
+                        <span>خروجی پایگاه داده (JSON)</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* 4 KPI Summary Cards */}
+                  <div className="mt-4 grid grid-cols-2 gap-2.5 lg:grid-cols-4">
+                    <div className="rounded-2xl border border-indigo-200 bg-indigo-50/60 p-3.5">
+                      <div className="text-[11px] font-bold text-indigo-900">
+                        جمع کل مراجعات حضوری
+                      </div>
+                      <div className="tabular-nums mt-1 text-2xl font-black text-indigo-950">
+                        {toPersianDigits(stats.totalCombinedVisits)}
+                      </div>
+                      <div className="tabular-nums mt-0.5 text-[10.5px] text-indigo-700">
+                        در {toPersianDigits(stats.totalCasesWithContact)} پرونده دارای تماس/مراجعه
+                      </div>
+                    </div>
+
+                    <div className="rounded-2xl border border-blue-200 bg-blue-50/60 p-3.5">
+                      <div className="text-[11px] font-bold text-blue-900">
+                        دعوت حضوری ثبت‌شده توسط مأمور
+                      </div>
+                      <div className="tabular-nums mt-1 text-2xl font-black text-blue-950">
+                        {toPersianDigits(stats.totalOfficerInPersonRequests)}
+                      </div>
+                      <div className="mt-0.5 text-[10.5px] text-blue-700">
+                        همراه با علت ثبت‌شده مأمور
+                      </div>
+                    </div>
+
+                    <div className="rounded-2xl border border-sky-200 bg-sky-50/60 p-3.5">
+                      <div className="text-[11px] font-bold text-sky-900">
+                        تماس‌های تلفنی ثبت‌شده
+                      </div>
+                      <div className="tabular-nums mt-1 text-2xl font-black text-sky-950">
+                        {toPersianDigits(stats.totalPhoneOnlyCalls)}
+                      </div>
+                      <div className="tabular-nums mt-0.5 text-[10.5px] text-sky-700">
+                        تایید پیگیری غیرحضوری: {toPersianDigits(stats.totalConfirmedRemote)} مورد
+                      </div>
+                    </div>
+
+                    <div className="rounded-2xl border border-amber-200 bg-amber-50/70 p-3.5">
+                      <div className="text-[11px] font-bold text-amber-950">
+                        مراجعه حضوری ثبت‌شده از نظرسنجی شهروند
+                      </div>
+                      <div className="tabular-nums mt-1 text-2xl font-black text-amber-950">
+                        {toPersianDigits(stats.totalCitizenReportedVisits)}
+                      </div>
+                      <div className="tabular-nums mt-0.5 text-[10.5px] text-amber-800">
+                        سهم از کل مراجعات: {toPersianDigits(stats.unloggedVisitSharePercent)}٪
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Breakdown by Reason & Breakdown by Station */}
+                <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+                  <div className="rounded-2xl border border-slate-200 bg-white p-4">
+                    <h3 className="text-xs font-extrabold text-slate-900 sm:text-sm">
+                      تفکیک مراجعات حضوری بر اساس علت مراجعه
+                    </h3>
+                    {stats.byReason.length === 0 ? (
+                      <div className="mt-4 rounded-xl border border-dashed border-slate-200 p-6 text-center text-xs text-slate-400">
+                        هنوز علتی برای مراجعه حضوری ثبت نشده است.
+                      </div>
+                    ) : (
+                      <div className="mt-3 space-y-2.5">
+                        {stats.byReason.map((row) => {
+                          const maxTotal = Math.max(1, stats.byReason[0]?.totalCount || 1);
+                          const widthPct = Math.max(10, Math.round((row.totalCount / maxTotal) * 100));
+                          return (
+                            <div key={row.reason} className="rounded-xl border border-slate-100 bg-slate-50/70 p-2.5 text-xs">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <span className="font-bold text-slate-800">{row.reason}</span>
+                                <span className="tabular-nums text-[11px] font-extrabold text-indigo-800">
+                                  {toPersianDigits(row.totalCount)} بار
+                                  <span className="mr-1.5 font-normal text-slate-500">
+                                    (مأمور: {toPersianDigits(row.officerCount)} · شهروند: {toPersianDigits(row.citizenCount)})
+                                  </span>
+                                </span>
+                              </div>
+                              <div className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-slate-200">
+                                <div
+                                  className="h-full rounded-full bg-indigo-600 transition-all"
+                                  style={{ width: `${widthPct}%` }}
+                                />
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="rounded-2xl border border-slate-200 bg-white p-4">
+                    <h3 className="text-xs font-extrabold text-slate-900 sm:text-sm">
+                      آمار به تفکیک کلانتری
+                    </h3>
+                    {stats.byStation.length === 0 ? (
+                      <div className="mt-4 rounded-xl border border-dashed border-slate-200 p-6 text-center text-xs text-slate-400">
+                        رکوردی به تفکیک کلانتری ثبت نشده است.
+                      </div>
+                    ) : (
+                      <div className="mt-3 overflow-x-auto">
+                        <table className="w-full text-right text-xs">
+                          <thead>
+                            <tr className="border-b border-slate-200 text-[11px] text-slate-500">
+                              <th className="py-2 font-bold">کلانتری</th>
+                              <th className="py-2 font-bold">دعوت مأمور</th>
+                              <th className="py-2 font-bold">تماس تلفنی</th>
+                              <th className="py-2 font-bold">نظرسنجی شهروند</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100">
+                            {stats.byStation.map((st) => (
+                              <tr key={st.stationName}>
+                                <td className="py-2 font-extrabold text-slate-800">
+                                  {st.stationName}
+                                </td>
+                                <td className="tabular-nums py-2 font-bold text-indigo-700">
+                                  {toPersianDigits(st.officerRequests)}
+                                </td>
+                                <td className="tabular-nums py-2 font-bold text-sky-700">
+                                  {toPersianDigits(st.phoneCalls)}
+                                </td>
+                                <td className="tabular-nums py-2 font-bold text-amber-700">
+                                  {toPersianDigits(st.citizenReportedVisits)}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* Recent Ledger & Backend Endpoint Readiness */}
+                <div className="rounded-2xl border border-slate-200 bg-white p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="text-xs font-extrabold text-slate-900 sm:text-sm">
+                      دفتر ثبت رویدادهای تماس و مراجعه حضوری (آماده جدول SQL پایگاه داده)
+                    </h3>
+                    <span dir="ltr" className="rounded-lg bg-slate-100 px-2.5 py-1 font-mono text-[10.5px] font-bold text-slate-700">
+                      POST /api/v1/attendance/events · GET /api/v1/attendance/summary
+                    </span>
+                  </div>
+
+                  {stats.recentEvents.length === 0 ? (
+                    <div className="mt-3 rounded-xl border border-dashed border-slate-200 p-6 text-center text-xs text-slate-400">
+                      هنوز رویدادی در دفتر ثبت نشده است.
+                    </div>
+                  ) : (
+                    <div className="mt-3 space-y-2">
+                      {stats.recentEvents.slice(0, 15).map((ev) => (
+                        <div
+                          key={ev.id}
+                          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-100 bg-slate-50/70 px-3 py-2 text-xs"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span dir="ltr" className="font-mono text-[11px] font-extrabold text-blue-900">
+                                {ev.trackingCode}
+                              </span>
+                              <span className="font-bold text-slate-800">{ev.stationName}</span>
+                              <span
+                                className={`rounded-md px-1.5 py-0.5 text-[10px] font-extrabold ${
+                                  ev.eventType === 'officer_in_person_request'
+                                    ? 'bg-indigo-100 text-indigo-800'
+                                    : ev.eventType === 'citizen_reported_visit'
+                                    ? 'bg-amber-100 text-amber-900'
+                                    : ev.eventType === 'officer_phone_call'
+                                    ? 'bg-sky-100 text-sky-800'
+                                    : 'bg-emerald-100 text-emerald-800'
+                                }`}
+                              >
+                                {ev.eventType === 'officer_in_person_request'
+                                  ? 'دعوت حضوری مأمور'
+                                  : ev.eventType === 'officer_phone_call'
+                                  ? 'تماس تلفنی'
+                                  : ev.eventType === 'citizen_reported_visit'
+                                  ? 'اعلام حضوری شهروند'
+                                  : 'تایید غیرحضوری'}
+                              </span>
+                            </div>
+                            <div className="mt-0.5 text-[11px] text-slate-600">
+                              {ev.reasonCategory}
+                              {ev.reasonDetail ? ` — ${ev.reasonDetail}` : ''}
+                            </div>
+                          </div>
+                          <div className="tabular-nums text-[10.5px] text-slate-500">
+                            {ev.recordedByName} · {ev.date} · {ev.time}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            );
+          })()
         )}
 
         {/* VIEW 2: OFFICER GUIDE */}

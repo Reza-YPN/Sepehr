@@ -8,6 +8,8 @@ import {
   cleanPersianDisplayText,
   preparePersianTextForSpeech,
 } from './src/utils/persianSpeech.ts';
+import { SepehrServerDatabase } from './server/store/sepehrDatabase.ts';
+import { createSepehrApiRouter } from './server/routes/sepehrApiRouter.ts';
 
 const PORT = Number(process.env.PORT || 3000);
 const isProduction = process.env.NODE_ENV === 'production';
@@ -357,13 +359,19 @@ async function generateAssistantSpeech(params: {
 
 async function startServer() {
   const app = express();
+  app.set('trust proxy', 1);
   const httpServer = http.createServer(app);
-  app.use(express.json({ limit: '1mb' }));
+  app.use(express.json({ limit: '15mb' }));
+
+  const sepehrDb = new SepehrServerDatabase(rootDir, process.env.SEPEHR_DB_FILE);
 
   // Health check
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true, service: 'sepehr-officer-api' });
   });
+
+  // Production-ready Sepehr & Attendance API routes (/api/v1)
+  app.use('/api/v1', createSepehrApiRouter(sepehrDb));
 
   // Corner AI Officer Assistant endpoint
   app.post('/api/officer-assistant/chat', async (req, res) => {
@@ -438,6 +446,11 @@ async function startServer() {
           : 500;
       res.status(status).json({ error: errMsg });
     }
+  });
+
+  // Structured JSON 404 for unknown /api/* routes before SPA fallback
+  app.use('/api', (_req, res) => {
+    res.status(404).json({ ok: false, error: 'مسیر API مورد نظر یافت نشد.' });
   });
 
   if (!isProduction) {

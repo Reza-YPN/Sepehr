@@ -632,18 +632,75 @@ export function buildOfficerCaseIntelligence(
       riskFlag: code === 'SV-27' || code === 'CR-03' ? 'alert' : 'attention',
     });
 
-    persons.push({
-      id: 'per-witness',
-      roleLabel: 'شاهد / مطلع محلی',
-      fullName: 'کسبه یا همسایه مشرف به محل وقوع',
-      nationalId: 'در انتظار ثبت اطلاعات شاهد در تحقیق محلی',
-      contact: 'ثبت از طریق فرم تحقیق میدانی',
-      address: `مجاور صحنه حادثه — حوزه ${item.station}`,
-      criminalHistory: 'مطلع محل',
-      wantedStatus: 'عادی',
-      repeatPattern: 'شاهد عینی',
-      ankleMonitorStatus: 'ندارد',
-      riskFlag: 'clear',
+    const enteredWitnesses = (item.witnesses || []).filter(
+      (w) =>
+        Boolean(w?.fullName?.trim()) ||
+        Boolean(w?.nationalId?.trim()) ||
+        Boolean(w?.mobile?.trim()) ||
+        Boolean(w?.relationOrDesc?.trim())
+    );
+
+    if (enteredWitnesses.length > 0) {
+      enteredWitnesses.forEach((w, idx) => {
+        persons.push({
+          id: `per-witness-${idx + 1}`,
+          roleLabel: idx === 0 ? 'شاهد اول معرفی‌شده' : 'شاهد دوم معرفی‌شده',
+          fullName: w.fullName?.trim() || 'ثبت‌نشده',
+          nationalId: w.nationalId?.trim()
+            ? toPersianDigits(w.nationalId.trim())
+            : 'درج‌نشده توسط متقاضی',
+          contact: w.mobile?.trim()
+            ? toPersianDigits(w.mobile.trim())
+            : 'درج‌نشده توسط متقاضی',
+          address: `معرفی‌شده در پرونده — حوزه ${item.station}`,
+          criminalHistory: 'استعلام عادی گواه/شاهد در سامانه',
+          wantedStatus: 'فاقد سوابق منفی',
+          repeatPattern: w.relationOrDesc?.trim() || 'شاهد عینی معرفی‌شده توسط شاکی',
+          ankleMonitorStatus: 'ندارد',
+          riskFlag: 'clear',
+        });
+      });
+    } else {
+      persons.push({
+        id: 'per-witness',
+        roleLabel: 'شاهد / مطلع محلی',
+        fullName: 'کسبه یا همسایه مشرف به محل وقوع',
+        nationalId: 'در انتظار ثبت اطلاعات شاهد در تحقیق محلی',
+        contact: 'ثبت از طریق فرم تحقیق میدانی',
+        address: `مجاور صحنه حادثه — حوزه ${item.station}`,
+        criminalHistory: 'مطلع محل',
+        wantedStatus: 'عادی',
+        repeatPattern: 'شاهد عینی',
+        ankleMonitorStatus: 'ندارد',
+        riskFlag: 'clear',
+      });
+    }
+  } else {
+    const enteredWitnesses = (item.witnesses || []).filter(
+      (w) =>
+        Boolean(w?.fullName?.trim()) ||
+        Boolean(w?.nationalId?.trim()) ||
+        Boolean(w?.mobile?.trim()) ||
+        Boolean(w?.relationOrDesc?.trim())
+    );
+    enteredWitnesses.forEach((w, idx) => {
+      persons.push({
+        id: `per-witness-${idx + 1}`,
+        roleLabel: idx === 0 ? 'شاهد اول معرفی‌شده' : 'شاهد دوم معرفی‌شده',
+        fullName: w.fullName?.trim() || 'ثبت‌نشده',
+        nationalId: w.nationalId?.trim()
+          ? toPersianDigits(w.nationalId.trim())
+          : 'درج‌نشده توسط متقاضی',
+        contact: w.mobile?.trim()
+          ? toPersianDigits(w.mobile.trim())
+          : 'درج‌نشده توسط متقاضی',
+        address: `معرفی‌شده در پرونده — حوزه ${item.station}`,
+        criminalHistory: 'استعلام عادی گواه/شاهد در سامانه',
+        wantedStatus: 'فاقد سوابق منفی',
+        repeatPattern: w.relationOrDesc?.trim() || 'شاهد معرفی‌شده توسط متقاضی',
+        ankleMonitorStatus: 'ندارد',
+        riskFlag: 'clear',
+      });
     });
   }
 

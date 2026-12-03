@@ -17,13 +17,17 @@
  *    LicensePlateInput.tsx و SepehrWizard.tsx را با توابع async همین فایل جایگزین کنید.
  */
 
-import {
+import type {
+  CaseAttendanceRecord,
   CaseSurveyResponse,
   SepehrNotification,
   SepehrTrackedCase,
   SmartVehicleLookupResult,
+  StationAdminSettings,
+  StationNewsItem,
 } from '../types/sepehr';
 import type { RegisteredVehiclePreset, SakhaRegisteredAddress } from '../utils/smartSystems';
+import type { GlobalAttendanceAnalytics } from '../utils/attendanceAnalytics';
 
 export const API_BASE_URL =
   (import.meta as unknown as { env?: Record<string, string> }).env?.VITE_API_BASE_URL ||
@@ -56,6 +60,7 @@ export const API_ENDPOINTS = {
 
   // ۷. هسته پرونده‌ها، گواهی‌ها، اعلان‌ها و نظرسنجی‌های کلانتری مجازی (سپهر)
   SEPEHR_CASES_LIST: `${API_BASE_URL}/sepehr/cases`, // GET
+  SEPEHR_CASES_SYNC: `${API_BASE_URL}/sepehr/cases/sync`, // POST { cases }
   SEPEHR_CASE_CREATE: `${API_BASE_URL}/sepehr/cases`, // POST
   SEPEHR_CASE_REPLY: (caseId: string) => `${API_BASE_URL}/sepehr/cases/${caseId}/reply`, // POST
   SEPEHR_CASE_WITHDRAW: (caseId: string) => `${API_BASE_URL}/sepehr/cases/${caseId}/withdraw`, // POST
@@ -64,7 +69,14 @@ export const API_ENDPOINTS = {
     `${API_BASE_URL}/sepehr/cases/${caseId}/certificates/${certId}/survey`, // POST
   SEPEHR_NOTIFICATIONS: `${API_BASE_URL}/sepehr/notifications`, // GET
 
-  // ۸. درگاه مأمور کلانتری، احراز نقش پرسنلی (RBAC)، برون‌سپاری و دستیار هوشمند
+  // ۸. سامانه محاسبه و پایگاه داده مراجعات حضوری و تماس‌های مأمور
+  ATTENDANCE_SUMMARY: `${API_BASE_URL}/attendance/summary`, // GET
+  ATTENDANCE_CASE: (caseId: string) => `${API_BASE_URL}/attendance/cases/${caseId}`, // GET
+  ATTENDANCE_EVENTS: `${API_BASE_URL}/attendance/events`, // POST
+
+  // ۹. اخبار کلانتری، تنظیمات ادمین کل، احراز نقش پرسنلی (RBAC) و دستیار هوشمند
+  STATION_NEWS: `${API_BASE_URL}/station/news`, // GET / POST
+  STATION_SETTINGS: `${API_BASE_URL}/station/settings`, // GET / PUT
   AUTH_OFFICER_PROFILE: `${API_BASE_URL}/auth/officer-profile`, // GET (تشخیص نقش مأمور از روی کد ملی توکن)
   OFFICER_CASES_QUEUE: `${API_BASE_URL}/officer/cases`, // GET (صف اولویت‌دار پرونده‌های حوزه/یگان)
   OFFICER_CASE_APPROVE: (caseId: string) => `${API_BASE_URL}/officer/cases/${caseId}/approve`, // POST
@@ -219,4 +231,118 @@ export async function submitCaseSurveyApi(
     method: 'POST',
     body: JSON.stringify({ target, survey }),
   });
+}
+
+/** [API_INTEGRATION_POINT: SEPEHR_CASES_SYNC] همگام‌سازی یک پرونده با پایگاه داده سرور */
+export async function syncCaseToServerApi(
+  trackedCase: SepehrTrackedCase
+): Promise<{ ok: boolean } | null> {
+  try {
+    return await apiRequest<{ ok: boolean }>(API_ENDPOINTS.SEPEHR_CASE_CREATE, {
+      method: 'POST',
+      body: JSON.stringify(trackedCase),
+    });
+  } catch {
+    return null;
+  }
+}
+
+/** [API_INTEGRATION_POINT: SEPEHR_CASES_BULK_SYNC] همگام‌سازی گروهی پرونده‌ها با پایگاه داده سرور */
+export async function syncCasesBulkApi(
+  cases: SepehrTrackedCase[]
+): Promise<{ ok: boolean; syncedCount?: number } | null> {
+  try {
+    return await apiRequest<{ ok: boolean; syncedCount?: number }>(
+      API_ENDPOINTS.SEPEHR_CASES_SYNC,
+      {
+        method: 'POST',
+        body: JSON.stringify({ cases }),
+      }
+    );
+  } catch {
+    return null;
+  }
+}
+
+/** [API_INTEGRATION_POINT: ATTENDANCE_EVENTS] ثبت رویداد مراجعه حضوری / تماس تلفنی / پاسخ شهروند در سرور */
+export async function recordAttendanceEventApi(
+  payload: CaseAttendanceRecord & {
+    surveyStatusUpdate?: 'confirmed_visit' | 'confirmed_remote';
+  }
+): Promise<{
+  ok: boolean;
+  event?: CaseAttendanceRecord;
+  globalAnalytics?: GlobalAttendanceAnalytics;
+} | null> {
+  try {
+    return await apiRequest<{
+      ok: boolean;
+      event?: CaseAttendanceRecord;
+      globalAnalytics?: GlobalAttendanceAnalytics;
+    }>(API_ENDPOINTS.ATTENDANCE_EVENTS, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  } catch {
+    return null;
+  }
+}
+
+/** [API_INTEGRATION_POINT: ATTENDANCE_SUMMARY] دریافت محاسبات تجمیعی مراجعات حضوری از پایگاه داده سرور */
+export async function fetchAttendanceSummaryApi(): Promise<GlobalAttendanceAnalytics | null> {
+  try {
+    return await apiRequest<GlobalAttendanceAnalytics>(API_ENDPOINTS.ATTENDANCE_SUMMARY, {
+      method: 'GET',
+    });
+  } catch {
+    return null;
+  }
+}
+
+/** [API_INTEGRATION_POINT: STATION_NEWS] دریافت و ذخیره اخبار عادی/مهم کلانتری */
+export async function fetchStationNewsApi(): Promise<StationNewsItem[] | null> {
+  try {
+    return await apiRequest<StationNewsItem[]>(API_ENDPOINTS.STATION_NEWS, {
+      method: 'GET',
+    });
+  } catch {
+    return null;
+  }
+}
+
+export async function saveStationNewsApi(
+  item: StationNewsItem
+): Promise<StationNewsItem | null> {
+  try {
+    return await apiRequest<StationNewsItem>(API_ENDPOINTS.STATION_NEWS, {
+      method: 'POST',
+      body: JSON.stringify(item),
+    });
+  } catch {
+    return null;
+  }
+}
+
+/** [API_INTEGRATION_POINT: STATION_SETTINGS] دریافت و ذخیره تنظیمات ادمین کل (رئیس کلانتری) */
+export async function fetchStationSettingsApi(): Promise<StationAdminSettings | null> {
+  try {
+    return await apiRequest<StationAdminSettings | null>(API_ENDPOINTS.STATION_SETTINGS, {
+      method: 'GET',
+    });
+  } catch {
+    return null;
+  }
+}
+
+export async function saveStationSettingsApi(
+  settings: StationAdminSettings
+): Promise<StationAdminSettings | null> {
+  try {
+    return await apiRequest<StationAdminSettings>(API_ENDPOINTS.STATION_SETTINGS, {
+      method: 'PUT',
+      body: JSON.stringify(settings),
+    });
+  } catch {
+    return null;
+  }
 }

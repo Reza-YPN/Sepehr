@@ -781,6 +781,8 @@ export function inferDefaultDepartmentForCase(
       'SV-28',
       'SV-33',
       'SV-36',
+      'SV-39',
+      'SV-40',
     ].includes(code)
   ) {
     return 'judicial';
@@ -809,11 +811,11 @@ export function inferDefaultDepartmentForCase(
     return 'social';
   }
 
-  if (['SV-02', 'SV-03', 'SV-06', 'SV-07', 'SV-08'].includes(code)) {
+  if (['SV-02', 'SV-03', 'SV-06', 'SV-07', 'SV-08', 'SV-09', 'SV-10'].includes(code)) {
     return 'prevention';
   }
 
-  if (['SV-01', 'SV-05', 'SV-29', 'SV-30', 'SV-31', 'SV-32', 'SV-35', 'SV-38'].includes(code)) {
+  if (['SV-01', 'SV-05', 'SV-29', 'SV-30', 'SV-31', 'SV-32', 'SV-34', 'SV-35', 'SV-38'].includes(code)) {
     return 'admin_support';
   }
 

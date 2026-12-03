@@ -232,7 +232,7 @@ function getSakhaWitnessArchive(
   const pool: SakhaWitnessRecord[] = [
     {
       id: `wit-${normalizedNid}-1`,
-      caseTrackingCode: `STR-${519200 + (seed % 70000)}-14040629`,
+      caseTrackingCode: `STR-1265250${(seed % 8) + 1}-14040629`,
       caseTitle: 'تصادف خسارتی و ترک صحنه در تقاطع رشید',
       stationName: currentStation || 'کلانتری ۱۲۶ تهرانپارس',
       testimonyDate: '۱۴۰۴/۰۶/۲۹',
@@ -241,7 +241,7 @@ function getSakhaWitnessArchive(
     },
     {
       id: `wit-${normalizedNid}-2`,
-      caseTrackingCode: `SGB-${641100 + ((seed * 3) % 60000)}-14030411`,
+      caseTrackingCode: `SGB-1275200${((seed * 3) % 8) + 1}-14030411`,
       caseTitle: 'نزاع و توهین در واحد صنفی همجوار',
       stationName: 'کلانتری ۱۲۷ نارمک',
       testimonyDate: '۱۴۰۳/۰۴/۱۱',
@@ -390,10 +390,19 @@ export function buildCitizenSakhaPriorHistory(
 
   const call110Records = [...live110Calls, ...getSakha110CallArchive(effectiveNid, currentCase.station)];
 
-  // Live witness check across other cases' narrative/witness details
+  // Live witness check across other cases' structured witnesses & narrative details
   const liveWitnessRecords: SakhaWitnessRecord[] = allCases
     .filter((c) => {
       if (c.id === currentCase.id) return false;
+      const inWitnessList = (c.witnesses || []).some((w) => {
+        const wNid = toEnglishDigits((w?.nationalId || '').trim());
+        const wName = (w?.fullName || '').trim();
+        return (
+          (Boolean(targetNid) && Boolean(wNid) && wNid === targetNid) ||
+          (Boolean(targetName) && Boolean(wName) && wName === targetName)
+        );
+      });
+      if (inWitnessList) return true;
       const detailsText = (c.filledDetails || [])
         .flatMap((s) => s.items.map((it) => `${it.label} ${it.value}`))
         .join(' ');

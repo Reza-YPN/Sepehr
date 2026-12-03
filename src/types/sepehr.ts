@@ -484,6 +484,38 @@ export interface SepehrTrackedCase {
   judicialRecords?: JudicialActionRecord[];
   officerNotes?: OfficerNoteRecord[];
   closingSummary?: string;
+  attendanceRecords?: CaseAttendanceRecord[];
+  citizenAttendanceSurveyStatus?: 'pending' | 'confirmed_visit' | 'confirmed_remote';
+  witnesses?: CaseWitnessInfo[];
+}
+
+export interface CaseWitnessInfo {
+  fullName: string;
+  nationalId?: string;
+  mobile?: string;
+  relationOrDesc?: string;
+}
+
+export type AttendanceEventType =
+  | 'officer_in_person_request'
+  | 'officer_phone_call'
+  | 'citizen_reported_visit'
+  | 'citizen_confirmed_remote';
+
+export interface CaseAttendanceRecord {
+  id: string;
+  caseId: string;
+  trackingCode: string;
+  stationName: string;
+  eventType: AttendanceEventType;
+  reasonCategory: string;
+  reasonDetail?: string;
+  recordedByRole: UserRole;
+  recordedByName: string;
+  recordedByUnit: string;
+  date: string;
+  time: string;
+  timestamp: number;
 }
 
 export interface SepehrNotification {

@@ -86,14 +86,13 @@ import {
 import { toPersianDigits } from '../utils/validators';
 import { SepehrCategoryLogo } from './SepehrCategoryLogos';
 import { CasesViewMode, SepehrCases } from './SepehrCases';
-import { SepehrSocialWork } from './SepehrSocialWork';
 import { SepehrSystemGuide } from './SepehrSystemGuide';
 import { SystemDateTimeBadge } from './SystemDateTimeBadge';
 import { SepehrSimpleHub } from './SepehrSimpleHub';
 import { clearWizardDraft, loadWizardDraft, SepehrWizardDraft } from '../utils/wizardDraft';
 import type { SepehrUiMode } from '../App';
 
-export type SepehrSection = 'home' | 'complaints' | 'services' | 'counseling' | 'cases' | 'guide';
+export type SepehrSection = 'home' | 'complaints' | 'services' | 'cases' | 'guide';
 
 interface SepehrHubProps {
   initialTab?: SepehrSection;
@@ -131,6 +130,14 @@ interface SepehrHubProps {
     caseId: string,
     acceptSuggested: boolean,
     citizenReply?: string
+  ) => void;
+  onRespondCitizenAttendanceSurvey?: (
+    caseId: string,
+    payload: {
+      visitedInPerson: boolean;
+      reasonCategory?: string;
+      reasonDetail?: string;
+    }
   ) => void;
 }
 
@@ -313,6 +320,8 @@ function getSubCaseIconSpec(caseDef: SepehrCaseDef): {
 
 function getServiceGroupIcon(groupId: string) {
   switch (groupId) {
+    case 'vehicle_release':
+      return { icon: <KeyRound className="h-6 w-6" />, badgeCls: 'bg-teal-50 text-teal-700' };
     case 'lost':
       return { icon: <FileSearch className="h-6 w-6" />, badgeCls: 'bg-blue-50 text-blue-700' };
     case 'vehicle_accidents':
@@ -349,6 +358,7 @@ export const SepehrHub: React.FC<SepehrHubProps> = ({
   onOpenVehicleRelease,
   onUploadForensicCertificate,
   onResolveSubjectMismatch,
+  onRespondCitizenAttendanceSurvey,
 }) => {
   const [section, setSection] = useState<SepehrSection>(initialTab);
 
@@ -567,6 +577,7 @@ export const SepehrHub: React.FC<SepehrHubProps> = ({
         onOpenVehicleRelease={onOpenVehicleRelease}
         onUploadForensicCertificate={onUploadForensicCertificate}
         onResolveSubjectMismatch={onResolveSubjectMismatch}
+        onRespondCitizenAttendanceSurvey={onRespondCitizenAttendanceSurvey}
         getSubCaseIconSpec={getSubCaseIconSpec}
         getServiceGroupIcon={getServiceGroupIcon}
       />
@@ -609,7 +620,7 @@ export const SepehrHub: React.FC<SepehrHubProps> = ({
                   کلانتری مجازی (سپهر)
                 </h1>
                 <p className="hidden text-[11px] text-blue-100 sm:block">
-                  ثبت شکایت، خدمات انتظامی، مشاوره و پیگیری غیرحضوری
+                  ثبت شکایت، خدمات انتظامی و پیگیری غیرحضوری
                 </p>
               </div>
             </button>
@@ -821,7 +832,6 @@ export const SepehrHub: React.FC<SepehrHubProps> = ({
                   >
                     {section === 'complaints' && 'ثبت شکایت'}
                     {section === 'services' && 'خدمات انتظامی'}
-                    {section === 'counseling' && 'مشاوره انتظامی'}
                     {section === 'cases' && 'پرونده‌های من'}
                     {section === 'guide' && 'راهنمای سامانه'}
                   </button>
@@ -967,12 +977,12 @@ export const SepehrHub: React.FC<SepehrHubProps> = ({
                 به کلانتری مجازی (سپهر) خوش آمدید؛ بخش مورد نظر خود را انتخاب کنید
               </h2>
               <p className="mt-1 text-xs text-slate-500">
-                ثبت شکایت، خدمات انتظامی، مشاوره انتظامی (مددکاری) یا پیگیری پرونده‌های خود را انتخاب کنید:
+                ثبت شکایت، خدمات انتظامی یا پیگیری پرونده‌های خود را انتخاب کنید:
               </p>
             </div>
 
-            {/* EXACTLY 4 ICONS ON SEPEHR MAIN SCREEN (راهنمای سامانه is ONLY in the top header) */}
-            <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
+            {/* EXACTLY 3 MAIN SECTIONS ON SEPEHR MAIN SCREEN (راهنمای سامانه is ONLY in the top header) */}
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 sm:gap-4">
               {/* 1. ثبت شکایت (۶ دسته‌بندی جرایم و شکایات — آیکون متناسب با شکایت و اعلام جرم) */}
               <button
                 type="button"
@@ -1033,30 +1043,7 @@ export const SepehrHub: React.FC<SepehrHubProps> = ({
                 </span>
               </button>
 
-              {/* 3. مشاوره انتظامی (مددکاری اجتماعی) */}
-              <button
-                type="button"
-                onClick={() => setSection('counseling')}
-                className="group flex flex-col items-center rounded-3xl border border-slate-200 bg-white p-4 text-center shadow-xs transition duration-150 hover:-translate-y-0.5 hover:border-teal-400 hover:shadow-md focus:outline-none sm:p-6"
-              >
-                <div className="relative flex h-14 w-14 items-center justify-center sm:h-16 sm:w-16">
-                  <span className="absolute -top-1 -right-1 h-14 w-14 -rotate-12 rounded-2xl bg-teal-100 transition-transform duration-150 group-hover:-rotate-6 sm:h-16 sm:w-16" />
-                  <div className="relative flex h-12 w-12 items-center justify-center rounded-2xl bg-gradient-to-br from-teal-500 to-emerald-600 text-white shadow-sm sm:h-14 sm:w-14">
-                    <HeartHandshake className="h-6 w-6 sm:h-7 sm:w-7" />
-                  </div>
-                </div>
-                <h3 className="mt-3.5 text-sm font-extrabold text-slate-900 group-hover:text-teal-800 sm:mt-4 sm:text-base">
-                  مشاوره انتظامی
-                </h3>
-                <p className="mt-1.5 text-[11px] leading-relaxed text-slate-500 sm:text-xs">
-                  مددکاری اجتماعی، مشاوره خانواده، صلح و سازش و امور حمایتی
-                </p>
-                <span className="mt-2.5 text-[10px] font-bold text-teal-700 sm:mt-3">
-                  محرمانه · دایره مددکاری
-                </span>
-              </button>
-
-              {/* 4. پرونده‌ها */}
+              {/* 3. پرونده‌ها */}
               <button
                 type="button"
                 onClick={() => {
@@ -1282,6 +1269,30 @@ export const SepehrHub: React.FC<SepehrHubProps> = ({
                     </button>
                   </div>
                 </div>
+
+                {activeCatId === 'services' && activeServiceGroup === 'vehicle_release' && (
+                  <div className="flex flex-col gap-2.5 rounded-2xl border border-teal-200 bg-teal-50/70 p-3.5 sm:flex-row sm:items-center sm:justify-between">
+                    <div>
+                      <div className="text-xs font-extrabold text-teal-950">
+                        تشکیل پرونده و پیگیری ترخیص خودرو و موتورسیکلت از پارکینگ
+                      </div>
+                      <p className="mt-0.5 text-[11px] text-teal-800">
+                        هدف این بخش تشکیل و تکمیل پرونده وسیله نقلیه متوقف‌شده است؛ همچنین می‌توانید پرونده‌های ترخیص قبلی خود را پیگیری کنید.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSection('cases');
+                        setCasesView('active');
+                      }}
+                      className="inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-xl border border-teal-300 bg-white px-3 text-xs font-extrabold text-teal-800 transition hover:bg-teal-100/60"
+                    >
+                      <FolderOpen className="h-3.5 w-3.5" />
+                      <span>پیگیری پرونده‌های ترخیص</span>
+                    </button>
+                  </div>
+                )}
 
                 <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-3">
                   {categoryCases.map((item) => {
@@ -1516,10 +1527,7 @@ export const SepehrHub: React.FC<SepehrHubProps> = ({
           </div>
         )}
 
-        {/* ======================== 3. COUNSELING (مشاوره انتظامی -> مددکاری اجتماعی) ======================== */}
-        {section === 'counseling' && <SepehrSocialWork />}
-
-        {/* ======================== 4. CASES (پرونده‌ها) ======================== */}
+        {/* ======================== 3. CASES (پرونده‌ها) ======================== */}
         {section === 'cases' && (
           <SepehrCases
             cases={cases}
@@ -1536,6 +1544,7 @@ export const SepehrHub: React.FC<SepehrHubProps> = ({
             onOpenVehicleRelease={onOpenVehicleRelease}
             onUploadForensicCertificate={onUploadForensicCertificate}
             onResolveSubjectMismatch={onResolveSubjectMismatch}
+            onRespondCitizenAttendanceSurvey={onRespondCitizenAttendanceSurvey}
           />
         )}
 

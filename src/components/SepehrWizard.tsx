@@ -34,6 +34,7 @@ import {
   Video,
   Trash2,
   Lock,
+  Users,
 } from 'lucide-react';
 import type { SepehrUiMode } from '../App';
 import {
@@ -52,6 +53,7 @@ import {
   BlockId,
   CaseFieldDef,
   CaseSurveyResponse,
+  CaseWitnessInfo,
   FilledDetailSection,
   SepehrCaseDef,
   SepehrTrackedCase,
@@ -117,6 +119,7 @@ interface SepehrWizardProps {
     target?: 'final' | 'in_progress'
   ) => void;
   onWizardStepChange?: (step: number) => void;
+  existingCaseCodes?: string[];
 }
 
 const QUICK_CROSS_CODES = ['CR-19', 'CR-04', 'CR-28', 'CR-21', 'CR-13', 'CR-05'];
@@ -134,6 +137,7 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
   onWithdrawCase,
   onSubmitCaseSurvey,
   onWizardStepChange,
+  existingCaseCodes,
 }) => {
   const isSimple = uiMode === 'simple';
   const [stepSlideDir, setStepSlideDir] = useState<'next' | 'prev'>('next');
@@ -220,7 +224,7 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
     Boolean(
       isMatchingForOtherDraft &&
         initialDraft?.otherVerified &&
-        initialDraft?.otherPerson?.facePhotoDataUrl
+        (initialDraft?.otherPerson?.facePhotoDataUrl || initialDraft?.otherPerson?.faceVideoDataUrl)
     )
   );
   const [otherVerifyError, setOtherVerifyError] = useState('');
@@ -285,6 +289,30 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
     initialDraft?.unknownSuspectDesc || ''
   );
   const [witnessInfo, setWitnessInfo] = useState(initialDraft?.witnessInfo || '');
+  const [witness1, setWitness1] = useState<CaseWitnessInfo>(
+    initialDraft?.witness1 || {
+      fullName: '',
+      nationalId: '',
+      mobile: '',
+      relationOrDesc: '',
+    }
+  );
+  const [witness2, setWitness2] = useState<CaseWitnessInfo>(
+    initialDraft?.witness2 || {
+      fullName: '',
+      nationalId: '',
+      mobile: '',
+      relationOrDesc: '',
+    }
+  );
+  const [witnessTabOpen, setWitnessTabOpen] = useState<boolean>(
+    Boolean(
+      initialDraft?.witness1?.fullName ||
+        initialDraft?.witness1?.mobile ||
+        initialDraft?.witness2?.fullName ||
+        initialDraft?.witness2?.mobile
+    )
+  );
   const [cctvChoice, setCctvChoice] = useState<'yes' | 'no' | 'unsure'>(
     initialDraft?.cctvChoice || 'unsure'
   );
@@ -613,6 +641,8 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
       knownSuspect,
       unknownSuspectDesc,
       witnessInfo,
+      witness1,
+      witness2,
       cctvChoice,
       cctvPlace,
       uploadedDocs,
@@ -656,6 +686,8 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
     knownSuspect,
     unknownSuspectDesc,
     witnessInfo,
+    witness1,
+    witness2,
     cctvChoice,
     cctvPlace,
     uploadedDocs,
@@ -714,6 +746,9 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
     setKnownSuspect({ name: '', nationalId: '', mobile: '', relation: '' });
     setUnknownSuspectDesc('');
     setWitnessInfo('');
+    setWitness1({ fullName: '', nationalId: '', mobile: '', relationOrDesc: '' });
+    setWitness2({ fullName: '', nationalId: '', mobile: '', relationOrDesc: '' });
+    setWitnessTabOpen(false);
     setCctvChoice('unsure');
     setCctvPlace('');
     setUploadedDocs({});
@@ -1011,8 +1046,29 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
             : `ناشناس${unknownSuspectDesc ? ` — ${unknownSuspectDesc}` : ''}`,
       });
     }
+    const enteredWitnesses = [
+      { label: 'شاهد اول', w: witness1 },
+      { label: 'شاهد دوم', w: witness2 },
+    ].filter(
+      ({ w }) =>
+        w.fullName.trim() ||
+        (w.nationalId || '').trim() ||
+        (w.mobile || '').trim() ||
+        (w.relationOrDesc || '').trim()
+    );
+    enteredWitnesses.forEach(({ label, w }) => {
+      const parts = [
+        w.fullName.trim() || 'نام ثبت‌نشده',
+        w.nationalId?.trim() ? `کد ملی: ${toPersianDigits(w.nationalId.trim())}` : '',
+        w.mobile?.trim() ? `تلفن: ${toPersianDigits(w.mobile.trim())}` : '',
+        w.relationOrDesc?.trim() ? `توضیح: ${w.relationOrDesc.trim()}` : '',
+      ].filter(Boolean);
+      extraItems.push({ label, value: parts.join(' · ') });
+    });
     if (showWitnessCctv) {
-      if (witnessInfo.trim()) extraItems.push({ label: 'شاهد', value: witnessInfo.trim() });
+      if (witnessInfo.trim() && enteredWitnesses.length === 0) {
+        extraItems.push({ label: 'شاهد', value: witnessInfo.trim() });
+      }
       extraItems.push({
         label: 'دوربین مداربسته در مسیر',
         value:
@@ -1158,12 +1214,13 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
   // POST /api/v1/sepehr/cases (مرجع: src/services/apiIntegrations.ts)
   const handleSubmit = () => {
     const createdAtDate = getSystemDatePersian();
-    const randomSeq = Math.floor(100000 + Math.random() * 899999);
     const codeStr = generateCaseDossierCode({
       caseTypeCode: activeCase.code,
       title: activeCase.shortTitle,
+      station: selectedZone.station,
+      source: 'app',
       createdAt: createdAtDate,
-      numericSeq: randomSeq,
+      existingCodes: existingCaseCodes,
     });
     const certRecords = buildCertificateRecords(
       certificateSpecs,
@@ -1240,6 +1297,20 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
         : undefined,
       filledDetails: buildFilledDetailsSnapshot(),
       certificates: certRecords,
+      witnesses: [witness1, witness2]
+        .filter(
+          (w) =>
+            w.fullName.trim() ||
+            (w.nationalId || '').trim() ||
+            (w.mobile || '').trim() ||
+            (w.relationOrDesc || '').trim()
+        )
+        .map((w) => ({
+          fullName: w.fullName.trim(),
+          nationalId: w.nationalId?.trim() || undefined,
+          mobile: w.mobile?.trim() || undefined,
+          relationOrDesc: w.relationOrDesc?.trim() || undefined,
+        })),
       timeline: buildInitialTimeline({
         station: selectedZone.station,
         targetUnit: targetReferralUnit,
@@ -3270,6 +3341,198 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
               </button>
             </div>
 
+            {/* Optional Expandable Witness 1 & Witness 2 Accordion Tab (for BOTH Complaints & Services) */}
+            {(() => {
+              const w1HasData = Boolean(
+                witness1.fullName.trim() ||
+                  (witness1.nationalId || '').trim() ||
+                  (witness1.mobile || '').trim() ||
+                  (witness1.relationOrDesc || '').trim()
+              );
+              const w2HasData = Boolean(
+                witness2.fullName.trim() ||
+                  (witness2.nationalId || '').trim() ||
+                  (witness2.mobile || '').trim() ||
+                  (witness2.relationOrDesc || '').trim()
+              );
+              const enteredWitnessCount = (w1HasData ? 1 : 0) + (w2HasData ? 1 : 0);
+
+              return (
+                <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm transition">
+                  <button
+                    type="button"
+                    onClick={() => setWitnessTabOpen((prev) => !prev)}
+                    aria-expanded={witnessTabOpen}
+                    className="flex w-full items-center justify-between gap-3 px-4 py-3.5 text-right transition hover:bg-slate-50/80"
+                  >
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      <div
+                        className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border ${
+                          enteredWitnessCount > 0
+                            ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                            : 'border-blue-100 bg-blue-50 text-blue-700'
+                        }`}
+                      >
+                        <Users className="h-4 w-4" />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-xs font-extrabold text-slate-900">
+                            افزودن مشخصات شاهد ۱ و شاهد ۲
+                          </span>
+                          <span className="rounded-md bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold text-slate-600">
+                            اختیاری
+                          </span>
+                          {enteredWitnessCount > 0 && (
+                            <span className="rounded-md bg-emerald-100 px-1.5 py-0.5 text-[10px] font-bold text-emerald-800">
+                              {toPersianDigits(enteredWitnessCount)} شاهد ثبت شده
+                            </span>
+                          )}
+                        </div>
+                        <p className="mt-0.5 truncate text-[11px] text-slate-500">
+                          در صورت وجود شاهد یا مطلع برای موضوع پرونده، جهت باز شدن فرم کلیک کنید
+                        </p>
+                      </div>
+                    </div>
+                    <ChevronDown
+                      className={`h-4 w-4 shrink-0 text-slate-500 transition-transform duration-200 ${
+                        witnessTabOpen ? 'rotate-180 text-blue-600' : ''
+                      }`}
+                    />
+                  </button>
+
+                  {witnessTabOpen && (
+                    <div className="space-y-3 border-t border-slate-100 bg-slate-50/70 p-4">
+                      {[
+                        {
+                          idx: 1,
+                          title: 'شاهد اول (شاهد ۱)',
+                          data: witness1,
+                          setter: setWitness1,
+                        },
+                        {
+                          idx: 2,
+                          title: 'شاهد دوم (شاهد ۲)',
+                          data: witness2,
+                          setter: setWitness2,
+                        },
+                      ].map(({ idx, title, data, setter }) => {
+                        const nidClean = toEnglishDigits(data.nationalId || '').replace(/\D/g, '');
+                        const mobClean = toEnglishDigits(data.mobile || '').replace(/\D/g, '');
+                        const nidCheck =
+                          nidClean.length > 0 ? validateIranNationalId(nidClean) : null;
+                        const mobCheck = mobClean.length > 0 ? validateIranMobile(mobClean) : null;
+                        const hasAnyVal = Boolean(
+                          data.fullName.trim() ||
+                            nidClean ||
+                            mobClean ||
+                            (data.relationOrDesc || '').trim()
+                        );
+
+                        return (
+                          <div
+                            key={idx}
+                            className="space-y-2.5 rounded-xl border border-slate-200 bg-white p-3.5"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-xs font-extrabold text-slate-800">
+                                {title}
+                              </span>
+                              {hasAnyVal && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setter({
+                                      fullName: '',
+                                      nationalId: '',
+                                      mobile: '',
+                                      relationOrDesc: '',
+                                    })
+                                  }
+                                  className="inline-flex items-center gap-1 text-[10px] font-bold text-rose-600 hover:text-rose-700"
+                                >
+                                  <Trash2 className="h-3 w-3" />
+                                  <span>پاک کردن</span>
+                                </button>
+                              )}
+                            </div>
+
+                            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                              <input
+                                type="text"
+                                value={data.fullName}
+                                onChange={(e) =>
+                                  setter((prev) => ({ ...prev, fullName: e.target.value }))
+                                }
+                                placeholder="نام و نام خانوادگی شاهد"
+                                className="h-10 rounded-lg border border-slate-300 bg-white px-3 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
+                              />
+                              <div>
+                                <input
+                                  type="text"
+                                  inputMode="numeric"
+                                  maxLength={10}
+                                  value={toPersianDigits(data.nationalId || '')}
+                                  onChange={(e) =>
+                                    setter((prev) => ({
+                                      ...prev,
+                                      nationalId: toEnglishDigits(e.target.value)
+                                        .replace(/\D/g, '')
+                                        .slice(0, 10),
+                                    }))
+                                  }
+                                  placeholder="کد ملی (اختیاری)"
+                                  className="tabular-nums h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
+                                />
+                                {nidCheck && !nidCheck.valid && (
+                                  <p className="mt-0.5 text-[10px] text-rose-600">
+                                    {nidCheck.message}
+                                  </p>
+                                )}
+                              </div>
+                              <div>
+                                <input
+                                  type="text"
+                                  inputMode="numeric"
+                                  maxLength={11}
+                                  value={toPersianDigits(data.mobile || '')}
+                                  onChange={(e) =>
+                                    setter((prev) => ({
+                                      ...prev,
+                                      mobile: toEnglishDigits(e.target.value)
+                                        .replace(/\D/g, '')
+                                        .slice(0, 11),
+                                    }))
+                                  }
+                                  placeholder="شماره تماس (اختیاری)"
+                                  className="tabular-nums h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
+                                />
+                                {mobCheck && !mobCheck.valid && (
+                                  <p className="mt-0.5 text-[10px] text-rose-600">
+                                    {mobCheck.message}
+                                  </p>
+                                )}
+                              </div>
+                            </div>
+
+                            <input
+                              type="text"
+                              value={data.relationOrDesc || ''}
+                              onChange={(e) =>
+                                setter((prev) => ({ ...prev, relationOrDesc: e.target.value }))
+                              }
+                              placeholder="نسبت یا خلاصه مشاهدات شاهد (مثلاً همسایه، فروشنده مغازه روبه‌رو...)"
+                              className="h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
+                            />
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
+
             {(showSuspectSection || showWitnessCctv) && (
               <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
                 {showSuspectSection && (
@@ -3356,59 +3619,44 @@ export const SepehrWizard: React.FC<SepehrWizardProps> = ({
                 )}
 
                 {showWitnessCctv && (
-                  <>
-                    <div
-                      className={`space-y-2 ${
-                        showSuspectSection ? 'border-t border-slate-100 pt-3' : ''
-                      }`}
-                    >
-                      <label className="text-xs font-bold text-slate-800">
-                        آیا در محل یا مسیر دوربین مداربسته وجود دارد؟
-                      </label>
-                      <div className="grid grid-cols-3 gap-1.5">
-                        {[
-                          { id: 'yes', label: 'بله وجود دارد' },
-                          { id: 'no', label: 'خیر' },
-                          { id: 'unsure', label: 'نمی‌دانم' },
-                        ].map((c) => (
-                          <button
-                            key={c.id}
-                            type="button"
-                            onClick={() => setCctvChoice(c.id as 'yes' | 'no' | 'unsure')}
-                            className={`min-h-[38px] rounded-xl border text-xs font-semibold ${
-                              cctvChoice === c.id
-                                ? 'border-blue-600 bg-blue-50 text-blue-700'
-                                : 'border-slate-200 bg-white text-slate-700'
-                            }`}
-                          >
-                            {c.label}
-                          </button>
-                        ))}
-                      </div>
-                      {cctvChoice === 'yes' && (
-                        <input
-                          type="text"
-                          value={cctvPlace}
-                          onChange={(e) => setCctvPlace(e.target.value)}
-                          placeholder="دوربین دقیقاً کجاست؟ (مثلاً سر کوچه روی تابلوی مغازه...)"
-                          className="h-10 w-full rounded-xl border border-slate-300 px-3 text-xs"
-                        />
-                      )}
+                  <div
+                    className={`space-y-2 ${
+                      showSuspectSection ? 'border-t border-slate-100 pt-3' : ''
+                    }`}
+                  >
+                    <label className="text-xs font-bold text-slate-800">
+                      آیا در محل یا مسیر دوربین مداربسته وجود دارد؟
+                    </label>
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {[
+                        { id: 'yes', label: 'بله وجود دارد' },
+                        { id: 'no', label: 'خیر' },
+                        { id: 'unsure', label: 'نمی‌دانم' },
+                      ].map((c) => (
+                        <button
+                          key={c.id}
+                          type="button"
+                          onClick={() => setCctvChoice(c.id as 'yes' | 'no' | 'unsure')}
+                          className={`min-h-[38px] rounded-xl border text-xs font-semibold ${
+                            cctvChoice === c.id
+                              ? 'border-blue-600 bg-blue-50 text-blue-700'
+                              : 'border-slate-200 bg-white text-slate-700'
+                          }`}
+                        >
+                          {c.label}
+                        </button>
+                      ))}
                     </div>
-
-                    <div>
-                      <label className="text-xs font-bold text-slate-800">
-                        شاهد (اگر کسی در محل حاضر بوده و دیده، نام و تلفن را بنویسید — اختیاری)
-                      </label>
+                    {cctvChoice === 'yes' && (
                       <input
                         type="text"
-                        value={witnessInfo}
-                        onChange={(e) => setWitnessInfo(e.target.value)}
-                        placeholder="مثلاً آقای رضایی ۰۹۱۲..."
-                        className="mt-1.5 h-10 w-full rounded-xl border border-slate-300 px-3 text-xs"
+                        value={cctvPlace}
+                        onChange={(e) => setCctvPlace(e.target.value)}
+                        placeholder="دوربین دقیقاً کجاست؟ (مثلاً سر کوچه روی تابلوی مغازه...)"
+                        className="h-10 w-full rounded-xl border border-slate-300 px-3 text-xs"
                       />
-                    </div>
-                  </>
+                    )}
+                  </div>
                 )}
               </div>
             )}

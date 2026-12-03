@@ -59,6 +59,10 @@ import {
 } from '../utils/caseStageLabels';
 import { isTheftInsuranceCase } from '../utils/sepehrRules';
 import { generateCaseDossierCode } from '../utils/caseDossierCode';
+import {
+  CITIZEN_IN_PERSON_REASONS,
+  getCaseAttendanceStats,
+} from '../utils/attendanceAnalytics';
 
 export type CasesViewMode =
   | 'menu'
@@ -95,6 +99,14 @@ interface SepehrCasesProps {
     caseId: string,
     acceptSuggested: boolean,
     citizenReply?: string
+  ) => void;
+  onRespondCitizenAttendanceSurvey?: (
+    caseId: string,
+    payload: {
+      visitedInPerson: boolean;
+      reasonCategory?: string;
+      reasonDetail?: string;
+    }
   ) => void;
 }
 
@@ -381,6 +393,7 @@ export const SepehrCases: React.FC<SepehrCasesProps> = ({
   onOpenVehicleRelease,
   onUploadForensicCertificate,
   onResolveSubjectMismatch,
+  onRespondCitizenAttendanceSurvey,
 }) => {
   const [filterText, setFilterText] = useState('');
   const [trackFilter, setTrackFilter] = useState<'all' | CaseTrackCategory | 'vehicle_release'>('all');
@@ -390,6 +403,10 @@ export const SepehrCases: React.FC<SepehrCasesProps> = ({
   const [activeCaseSection, setActiveCaseSection] = useState<Record<string, CasePanelTab | null>>({});
   const [selectedStageByCase, setSelectedStageByCase] = useState<Record<string, number>>({});
   const [insCompanyDrafts, setInsCompanyDrafts] = useState<Record<string, string>>({});
+  const [surveyStepByCase, setSurveyStepByCase] = useState<Record<string, 'ask_visit' | 'ask_reason'>>({});
+  const [surveyReasonByCase, setSurveyReasonByCase] = useState<Record<string, string>>({});
+  const [surveyDetailByCase, setSurveyDetailByCase] = useState<Record<string, string>>({});
+  const [showAttendanceSummaryByCase, setShowAttendanceSummaryByCase] = useState<Record<string, boolean>>({});
 
   // Certificates tab filter state
   const [certSearch, setCertSearch] = useState('');
@@ -590,7 +607,10 @@ export const SepehrCases: React.FC<SepehrCasesProps> = ({
       generateCaseDossierCode({
         caseTypeCode: pickedCase?.code,
         title: finalTitle,
+        station: stationName,
+        source: 'manual',
         createdAt: persianDate,
+        existingCodes: cases.map((c) => c.trackingCode),
       });
 
     const newItem: SepehrTrackedCase = {
@@ -1429,7 +1449,7 @@ export const SepehrCases: React.FC<SepehrCasesProps> = ({
                   setManualCode(e.target.value);
                   setFormError('');
                 }}
-                placeholder="مثلاً STC-431280-14050825 یا ۱۴۰۵/۱۰۷/۴۸۲۹"
+                placeholder="مثلاً STC-10710101-14050825 یا ۱۴۰۵/۱۰۷/۴۸۲۹"
                 className="tabular-nums mt-1.5 h-11 w-full rounded-xl border border-slate-300 px-3 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
               />
             </div>
@@ -1753,6 +1773,7 @@ export const SepehrCases: React.FC<SepehrCasesProps> = ({
                   requestedCerts.length > 0 ||
                   (isTheftInsuranceCase(item.caseTypeCode, item.relatedCaseCodes) &&
                     item.status !== 'withdrawn');
+                const attStats = getCaseAttendanceStats(item);
 
                 return (
                   <article
@@ -1829,6 +1850,14 @@ export const SepehrCases: React.FC<SepehrCasesProps> = ({
                                   <span aria-hidden="true">·</span>
                                   <span className="font-semibold text-teal-700">
                                     {toPersianDigits(issuedCerts.length)} گواهی آماده
+                                  </span>
+                                </>
+                              )}
+                              {attStats.shouldPromptCitizenSurvey && (
+                                <>
+                                  <span aria-hidden="true">·</span>
+                                  <span className="font-extrabold text-amber-700">
+                                    نظرسنجی مراجعه حضوری
                                   </span>
                                 </>
                               )}
@@ -1957,6 +1986,22 @@ export const SepehrCases: React.FC<SepehrCasesProps> = ({
                                 <span>بازخورد شما ثبت شد</span>
                               </span>
                             )}
+
+                            {attStats.shouldPromptCitizenSurvey ? (
+                              <span className="inline-flex items-center gap-1 rounded-lg border border-amber-300 bg-amber-50 px-2 py-0.5 text-[10px] font-extrabold text-amber-900">
+                                <PhoneCall className="h-3 w-3 text-amber-700" />
+                                <span>نظرسنجی مراجعه حضوری</span>
+                              </span>
+                            ) : (
+                              attStats.totalVisitsCount > 0 && (
+                                <span className="tabular-nums inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[10px] font-extrabold text-indigo-800">
+                                  <Building2 className="h-3 w-3 text-indigo-600" />
+                                  <span>
+                                    مراجعه حضوری: {toPersianDigits(attStats.totalVisitsCount)} بار
+                                  </span>
+                                </span>
+                              )
+                            )}
                           </div>
 
                           <div className="flex items-center gap-2 text-[11px] font-bold text-slate-500">
@@ -2034,6 +2079,200 @@ export const SepehrCases: React.FC<SepehrCasesProps> = ({
                     {/* ======================== EXPANDED CASE RECORD CONTENT ======================== */}
                     {isExpanded && (
                       <div className="space-y-4 border-t border-slate-200 bg-slate-50/70 p-4 sm:p-5">
+                        {/* TOP-OF-CASE CITIZEN IN-PERSON ATTENDANCE SURVEY (Triggered when officer logged phone call only without in-person request) */}
+                        {attStats.shouldPromptCitizenSurvey && onRespondCitizenAttendanceSurvey && (
+                          <div className="rounded-2xl border-2 border-amber-300 bg-gradient-to-l from-amber-50 via-white to-amber-50/40 p-4 shadow-2xs">
+                            <div className="flex flex-wrap items-start justify-between gap-2">
+                              <div className="flex items-start gap-2.5">
+                                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-500 text-white">
+                                  <PhoneCall className="h-4.5 w-4.5" />
+                                </div>
+                                <div>
+                                  <h4 className="text-xs font-extrabold text-amber-950 sm:text-sm">
+                                    نظرسنجی مراجعه حضوری به کلانتری
+                                  </h4>
+                                  <p className="mt-0.5 text-[11px] leading-relaxed text-amber-900/90">
+                                    مأمور پرونده تماس تلفنی با شما ثبت کرده است (بدون ثبت دعوت حضوری در سیستم).
+                                  </p>
+                                </div>
+                              </div>
+                              {attStats.latestPhoneCall && (
+                                <span className="tabular-nums rounded-lg border border-amber-200 bg-white px-2 py-0.5 text-[10.5px] font-bold text-amber-900">
+                                  تماس: {attStats.latestPhoneCall.date} · {attStats.latestPhoneCall.time}
+                                </span>
+                              )}
+                            </div>
+
+                            {surveyStepByCase[item.id] !== 'ask_reason' ? (
+                              <div className="mt-3 rounded-xl border border-amber-200/80 bg-white p-3">
+                                <div className="text-xs font-extrabold text-slate-900">
+                                  آیا به صورت حضوری برای پرونده خود به کلانتری مراجعه کردید؟
+                                </div>
+                                <div className="mt-2.5 flex flex-wrap gap-2">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setSurveyStepByCase((prev) => ({
+                                        ...prev,
+                                        [item.id]: 'ask_reason',
+                                      }));
+                                      setSurveyReasonByCase((prev) => ({
+                                        ...prev,
+                                        [item.id]: prev[item.id] || CITIZEN_IN_PERSON_REASONS[0],
+                                      }));
+                                    }}
+                                    className="inline-flex min-h-[40px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-amber-600 px-3.5 text-xs font-extrabold text-white transition hover:bg-amber-700"
+                                  >
+                                    <Check className="h-4 w-4" />
+                                    <span>بله، حضوری مراجعه کردم</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      onRespondCitizenAttendanceSurvey(item.id, {
+                                        visitedInPerson: false,
+                                      })
+                                    }
+                                    className="inline-flex min-h-[40px] flex-1 items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-slate-50 px-3.5 text-xs font-bold text-slate-700 transition hover:bg-slate-100"
+                                  >
+                                    <span>خیر، فقط تلفنی / غیرحضوری بود</span>
+                                  </button>
+                                </div>
+                              </div>
+                            ) : (
+                              <div className="mt-3 space-y-2.5 rounded-xl border border-amber-200 bg-white p-3">
+                                <div className="text-xs font-extrabold text-slate-900">
+                                  علت مراجعه حضوری خود به کلانتری را انتخاب و ثبت فرمایید:
+                                </div>
+                                <select
+                                  value={surveyReasonByCase[item.id] || CITIZEN_IN_PERSON_REASONS[0]}
+                                  onChange={(e) =>
+                                    setSurveyReasonByCase((prev) => ({
+                                      ...prev,
+                                      [item.id]: e.target.value,
+                                    }))
+                                  }
+                                  className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-bold text-slate-900 focus:border-amber-500 focus:bg-white focus:outline-none"
+                                >
+                                  {CITIZEN_IN_PERSON_REASONS.map((r) => (
+                                    <option key={r} value={r}>
+                                      {r}
+                                    </option>
+                                  ))}
+                                </select>
+                                <input
+                                  type="text"
+                                  value={surveyDetailByCase[item.id] || ''}
+                                  onChange={(e) =>
+                                    setSurveyDetailByCase((prev) => ({
+                                      ...prev,
+                                      [item.id]: e.target.value,
+                                    }))
+                                  }
+                                  placeholder="توضیح تکمیلی درباره علت مراجعه حضوری (اختیاری)..."
+                                  className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs text-slate-900 focus:border-amber-500 focus:bg-white focus:outline-none"
+                                />
+                                <div className="flex flex-wrap justify-end gap-2">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setSurveyStepByCase((prev) => ({
+                                        ...prev,
+                                        [item.id]: 'ask_visit',
+                                      }))
+                                    }
+                                    className="min-h-[38px] rounded-xl border border-slate-200 bg-white px-3 text-xs font-bold text-slate-600"
+                                  >
+                                    بازگشت
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      onRespondCitizenAttendanceSurvey(item.id, {
+                                        visitedInPerson: true,
+                                        reasonCategory:
+                                          surveyReasonByCase[item.id] || CITIZEN_IN_PERSON_REASONS[0],
+                                        reasonDetail: surveyDetailByCase[item.id] || undefined,
+                                      });
+                                    }}
+                                    className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-amber-600 px-4 text-xs font-extrabold text-white transition hover:bg-amber-700"
+                                  >
+                                    <Send className="h-3.5 w-3.5" />
+                                    <span>ثبت علت مراجعه حضوری</span>
+                                  </button>
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        )}
+
+                        {/* COMPACT COLLAPSIBLE ATTENDANCE / CALL SUMMARY WHEN RECORDED OR ANSWERED */}
+                        {!attStats.shouldPromptCitizenSurvey && attStats.records.length > 0 && (
+                          <div className="overflow-hidden rounded-xl border border-indigo-200/80 bg-white">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setShowAttendanceSummaryByCase((prev) => ({
+                                  ...prev,
+                                  [item.id]: !prev[item.id],
+                                }))
+                              }
+                              className="flex w-full items-center justify-between gap-2 px-3.5 py-2.5 text-right text-xs transition hover:bg-indigo-50/40"
+                            >
+                              <div className="flex flex-wrap items-center gap-2">
+                                <Building2 className="h-4 w-4 shrink-0 text-indigo-600" />
+                                <span className="font-extrabold text-slate-900">
+                                  وضعیت تماس و مراجعه حضوری کلانتری
+                                </span>
+                                {attStats.totalVisitsCount > 0 ? (
+                                  <span className="tabular-nums rounded-md bg-indigo-50 px-2 py-0.5 text-[10.5px] font-extrabold text-indigo-800">
+                                    {toPersianDigits(attStats.totalVisitsCount)} مراجعه حضوری ثبت‌شده
+                                  </span>
+                                ) : (
+                                  <span className="rounded-md bg-emerald-50 px-2 py-0.5 text-[10.5px] font-bold text-emerald-700">
+                                    تاییدشده: پیگیری غیرحضوری
+                                  </span>
+                                )}
+                              </div>
+                              {showAttendanceSummaryByCase[item.id] ? (
+                                <ChevronUp className="h-4 w-4 shrink-0 text-slate-400" />
+                              ) : (
+                                <ChevronDown className="h-4 w-4 shrink-0 text-slate-400" />
+                              )}
+                            </button>
+
+                            {showAttendanceSummaryByCase[item.id] && (
+                              <div className="space-y-2 border-t border-indigo-100 bg-indigo-50/25 p-3 text-[11px]">
+                                {attStats.records.map((rec) => (
+                                  <div
+                                    key={rec.id}
+                                    className="rounded-lg border border-slate-200/80 bg-white px-3 py-2"
+                                  >
+                                    <div className="flex flex-wrap items-center justify-between gap-1.5">
+                                      <span className="font-extrabold text-slate-800">
+                                        {rec.eventType === 'officer_in_person_request'
+                                          ? 'دعوت مراجعه حضوری توسط مأمور'
+                                          : rec.eventType === 'officer_phone_call'
+                                          ? 'تماس تلفنی مأمور'
+                                          : rec.eventType === 'citizen_reported_visit'
+                                          ? 'مراجعه حضوری ثبت‌شده در نظرسنجی شهروند'
+                                          : 'تایید پیگیری غیرحضوری شهروند'}
+                                      </span>
+                                      <span className="tabular-nums text-[10px] text-slate-500">
+                                        {rec.date} · {rec.time}
+                                      </span>
+                                    </div>
+                                    <div className="mt-1 text-slate-700">
+                                      <strong>علت / شرح:</strong> {rec.reasonCategory}
+                                      {rec.reasonDetail ? ` — ${rec.reasonDetail}` : ''}
+                                    </div>
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        )}
+
                         {((item.relatedCaseTitles && item.relatedCaseTitles.length > 0) ||
                           (item.beneficiary &&
                             (!item.beneficiary.isSelf ||
